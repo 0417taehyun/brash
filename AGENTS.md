@@ -40,4 +40,9 @@ To remove this block, run `astryx init --remove-agents`, which removes it from t
 
 ## Project engineering rules
 
-Read `CODING_STANDARDS.md`, `docs/architecture.md`, and `GLOSSARY.md` before changing code. Source imports must follow `.dependency-cruiser.cjs`; do not suppress a violation without a documented, tested boundary change. Use `npm run check` for deterministic validation and `npm run preview:export` for the UI bundle. Actual Provider probes and Electron runtime security need separate evidence. Keep design-preview.tsx clearly labelled and disconnected from real tools. The separately authorized desktop app may run installed Providers through narrow validated IPC and host approvals; never wire the mock controls to live actions. Do not initialize Git, commit, push, or publish without user instruction. Generated Astryx guidance above is maintained by its CLI; add project guidance outside that block.
+- Read `CODING_STANDARDS.md`, `docs/architecture.md` and `GLOSSARY.md` before changing code. `CODING_STANDARDS.md` says what to run before handoff.
+- Source imports follow `.dependency-cruiser.cjs`. Do not suppress a violation without a documented, tested boundary change.
+- Design previews (`src/renderer/*-preview.tsx`) stay clearly labelled and disconnected from real tools; never wire their mock controls to live actions. Only the desktop app runs installed Providers, through narrow validated IPC and host approvals.
+- Provider probes and Electron runtime security need evidence from a real run, not only `npm run check`.
+- Commit, push or publish only when the user asks.
+- The Astryx block above is maintained by its CLI; add project guidance here, outside it.
