@@ -72,8 +72,8 @@ function EvidenceWorkspace({ source, bridge, view, identity }: Props & { identit
       'The history retrieval limit was reached. Some records were not included.',
     ),
     'history-event-limit': t(
-      '이벤트 표시 한도에 도달했습니다. 모든 실행 기록이 표시되는 것은 아닙니다.',
-      'The event limit was reached. This is not a complete execution history.',
+      '이벤트 표시 한도에 도달해 가장 최근 1만 개만 표시합니다. 그 앞의 실행 기록은 빠졌습니다.',
+      'The event limit was reached, so only the latest 10,000 are shown. Earlier execution records are omitted.',
     ),
     'history-document-misresolved': t(
       '같은 이름의 문서가 열리므로, 다른 작업 폴더 기준으로 풀려 찾을 수 없는 상대 경로 참조는 목록에서 뺐습니다.',

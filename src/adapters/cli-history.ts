@@ -305,27 +305,30 @@ export function createHistoryReader(
           more = entries.length > 100;
           entries = entries.slice(0, 100);
         } else {
+          // Newest pages first, so the page limit drops the oldest records; each page is put back in time order.
           const response = object(
             await sources.codex('thread/items/list', {
               threadId: id,
               cursor,
               limit: 100,
-              sortDirection: 'asc',
+              sortDirection: 'desc',
             }),
           );
-          entries = rows(response.data, 100);
+          entries = rows(response.data, 100).reverse();
           cursor = nativeCursor(response.nextCursor);
           more = cursor !== null;
         }
         const evidence = extractHistoryEvidence(provider, entries);
         combined.documents.push(...evidence.documents);
-        combined.events.push(...evidence.events);
+        // shortcut: the Claude fallback still pages from the start; it runs only when the full transcript cannot be read.
+        if (provider === 'codex') combined.events.unshift(...evidence.events);
+        else combined.events.push(...evidence.events);
         combined.notices.push(...evidence.notices);
         if (!more) break;
         if (count === 99) combined.notices.push('history-page-limit');
       }
       if (combined.events.length > 10000) combined.notices.push('history-event-limit');
-      combined.events = combined.events.slice(0, 10000);
+      combined.events = combined.events.slice(-10000);
       if (new Set(combined.documents.map((document) => document.path)).size > 256)
         combined.notices.push('history-document-limit');
       combined.documents = [

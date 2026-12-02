@@ -254,3 +254,34 @@ test('persisted native bindings restore their known source beyond the first list
   assert.equal(result.messages[0].text, 'Actual stored conversation');
   await reader.close();
 });
+
+test('Codex evidence reads the newest pages first and keeps time order', async () => {
+  const items = Array.from({ length: 250 }, (_, n) => ({
+    turnId: 'turn',
+    item: { id: `cmd${n}`, type: 'commandExecution', status: 'completed', command: 'ls' },
+    startedAtMs: 1700000000000 + n,
+    completedAtMs: 1700000000000 + n,
+  }));
+  const directions = new Set();
+  const reader = createHistoryReader(
+    sources({
+      codex: async (method, params) => {
+        if (method === 'thread/list') return { data: [codex(1)], nextCursor: null };
+        if (method !== 'thread/items/list') return { data: [], nextCursor: null };
+        directions.add(params.sortDirection);
+        const ordered = params.sortDirection === 'desc' ? [...items].reverse() : items;
+        const start = Number(params.cursor ?? 0);
+        const end = start + params.limit;
+        return {
+          data: ordered.slice(start, end),
+          nextCursor: end < ordered.length ? String(end) : null,
+        };
+      },
+    }),
+  );
+  await reader.list('codex', null);
+  const ids = (await reader.evidence('codex', id(1))).events.map((event) => event.nativeId);
+  assert.ok(directions.has('desc'));
+  assert.equal(ids.length, 250);
+  assert.deepEqual([ids[0], ids[1], ids.at(-1)], ['cmd0', 'cmd1', 'cmd249']);
+});

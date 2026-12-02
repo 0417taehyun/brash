@@ -196,7 +196,8 @@ export function extractHistoryEvidence(
       0,
       256,
     ),
-    events: events.slice(0, 10000),
+    // Past the limit, keep the latest events: the recent end of a long conversation matters most.
+    events: events.slice(-10000),
     notices: [
       ...(events.length > 10000 ? ['history-event-limit'] : []),
       ...(new Set(documents.map((document) => document.path)).size > 256

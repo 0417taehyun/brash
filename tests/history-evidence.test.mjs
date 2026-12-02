@@ -208,6 +208,17 @@ test('structured paths preserve spaces, command secrets and read-result template
   assert.equal(page.documents.length, 256);
   assert.ok(page.notices.includes('history-document-limit'));
   assert.ok(!page.documents.some((document) => document.path === '/tmp/example.html'));
+  const long = extractHistoryEvidence(
+    'claude',
+    Array.from({ length: 10001 }, (_, index) =>
+      message(`m${index}`, [
+        { type: 'tool_use', id: `t${index}`, name: 'Bash', input: { command: 'ls' } },
+      ]),
+    ),
+  );
+  assert.equal(long.events.length, 10000);
+  assert.ok(long.notices.includes('history-event-limit'));
+  assert.equal(long.events[0].nativeId, 't1', 'the oldest event is the one dropped');
 });
 
 test('Bash and Codex command references include bare local relative HTML but reject remote URLs', () => {
