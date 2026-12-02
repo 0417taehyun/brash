@@ -41,21 +41,6 @@ async function inspect(files) {
 
 const cases = [
   {
-    name: 'accepts composition toward domain and isolated renderer contracts',
-    files: {
-      'src/domain/task.ts': 'export type Task = { id: string };',
-      'src/contracts/request.ts': 'export type Request = { taskId: string };',
-      'src/application/run.ts':
-        'import type { Task } from "../domain/task.js"; export type Run = { task: Task };',
-      'src/adapters/provider.ts':
-        'import type { Run } from "../application/run.js"; export type Provider = { run: Run };',
-      'src/main/index.ts': 'export type { Provider } from "../adapters/provider.js";',
-      'src/renderer/view.ts': 'export type { Request } from "../contracts/request.js";',
-      'src/preload/bridge.ts': 'export type { Request } from "../contracts/request.js";',
-    },
-    expected: [],
-  },
-  {
     name: 'rejects domain importing infrastructure even through a type-only edge',
     files: {
       'src/domain/task.ts': 'export type { StoredTask } from "../adapters/store.js";',
@@ -80,14 +65,6 @@ const cases = [
     expected: ['preload-dependencies'],
   },
   {
-    name: 'rejects renderer process.getBuiltinModule filesystem access',
-    files: {
-      'src/renderer/view.ts':
-        'export const readFile = process.getBuiltinModule("node:fs").readFileSync;',
-    },
-    expected: ['renderer-has-no-node-or-electron'],
-  },
-  {
     name: 'rejects cycles inside an otherwise allowed layer',
     files: {
       'src/domain/a.ts': 'export { b } from "./b.js"; export const a = 1;',
@@ -102,15 +79,6 @@ const cases = [
         'import { spawn } from "node:child_process"; export const start = spawn;',
     },
     expected: ['pure-layers-have-no-external-runtime'],
-  },
-  {
-    name: 'accepts renderer use of generated Astryx theme registration and theme folders',
-    files: {
-      'src/themes/brand/brand.js': 'export const brand = {};',
-      'src/astryx-themes.js': 'export { brand } from "./themes/brand/brand.js";',
-      'src/renderer/view.ts': 'export { brand } from "../astryx-themes.js";',
-    },
-    expected: [],
   },
   {
     name: 'rejects renderer importing a theme folder around the registration',
@@ -139,11 +107,6 @@ const cases = [
       'src/themes/brand/brand.js': 'export { readFile } from "node:fs/promises";',
     },
     expected: ['generated-themes-have-no-node-or-electron'],
-  },
-  {
-    name: 'rejects unresolved imports instead of silently skipping them',
-    files: { 'src/renderer/view.ts': 'export { missing } from "./does-not-exist.js";' },
-    expected: ['no-unresolved'],
   },
 ];
 

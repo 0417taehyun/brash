@@ -24,6 +24,6 @@ Use Astryx components and neutral theme for the initial alternatives. Read compo
 
 ## Tests and dependencies
 
-Test public behavior at a stable boundary. Architecture tests execute the actual CLI against both valid and intentionally invalid temporary source trees. Tests must not mutate user workspaces or use real provider credentials. Add behavior tests with production functionality; a passing foundation suite is not product verification.
+Test public behavior at a stable boundary. Architecture tests execute the actual CLI against intentionally invalid temporary source trees, one per rule; `npm run architecture` on the real source is the valid case. Prefer a lint or dependency rule over a test when a rule can block the mistake. Tests must not mutate user workspaces or use real provider credentials. Add behavior tests with production functionality; a passing foundation suite is not product verification.
 
 Pin direct package versions, keep `package-lock.json`, and use `npm ci` in CI. Explain additions in the change. Do not commit generated output, credentials, logs, or local HTML review artifacts. Run `npm run check` and `npm run preview:export` before handoff. Do not claim remote CI, browser QA, or P0 passed when only local static checks ran.
