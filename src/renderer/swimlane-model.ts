@@ -18,6 +18,8 @@ export type LaneItem = {
   end: number | null;
   /** Computed from other records rather than observed directly. */
   derived: boolean;
+  /** The source recorded an end before the start; drawn without a length and labelled as a broken record. */
+  endBeforeStart?: true;
 };
 export type PlacedItem = { item: LaneItem; x0: number; x1: number; row: number };
 export type LaneLayout = {
@@ -33,9 +35,13 @@ const ms = (value: string | null) => {
   const parsed = value === null ? NaN : Date.parse(value);
   return Number.isFinite(parsed) ? parsed : null;
 };
-// An end before its start is a broken record: treat the end as not recorded.
+// An end before its start is a broken record: draw no length, but keep saying why.
 const validEnd = (start: number | null, end: number | null) =>
   start !== null && end !== null && end >= start ? end : null;
+const ending = (start: number | null, end: number | null) =>
+  start !== null && end !== null && end < start
+    ? { end: null, endBeforeStart: true as const }
+    : { end: validEnd(start, end) };
 
 export function historyLaneItems(events: readonly HistoryEvent[], provider: string) {
   const items: LaneItem[] = [];
@@ -85,7 +91,7 @@ export function historyLaneItems(events: readonly HistoryEvent[], provider: stri
       detail: event.detail,
       status: event.phase,
       start,
-      end: validEnd(start, ms(event.endedAt)),
+      ...ending(start, ms(event.endedAt)),
       derived: false,
     });
   }
@@ -133,7 +139,7 @@ export function liveLaneItems(runs: readonly Run[], messages: readonly ChatEntry
         detail: '',
         status: runStatus(run.status),
         start: ms(run.startedAt),
-        end: validEnd(ms(run.startedAt), ms(run.endedAt)),
+        ...ending(ms(run.startedAt), ms(run.endedAt)),
         derived: false,
       });
     for (const span of spans) {
@@ -163,7 +169,7 @@ export function liveLaneItems(runs: readonly Run[], messages: readonly ChatEntry
         detail: span.first.nativeId ?? '',
         status: noResult ? 'requested' : span.status,
         start,
-        end: finished ? validEnd(start, ms(span.last.receivedAt)) : null,
+        ...(finished ? ending(start, ms(span.last.receivedAt)) : { end: null }),
         derived: false,
       });
     }

@@ -277,7 +277,7 @@ export function Swimlane({
   const when = (item: LaneItem) =>
     item.start === null
       ? t('시각 미기록', 'Time not recorded')
-      : `${new Date(item.start).toLocaleTimeString(locale)}${item.end !== null && item.end > item.start ? ` · ${duration(item.end - item.start)}` : ''}`;
+      : `${new Date(item.start).toLocaleTimeString(locale)}${item.end !== null && item.end > item.start ? ` · ${duration(item.end - item.start)}` : ''}${item.endBeforeStart ? ` · ${t('종료가 시작보다 이른 기록', 'End recorded before start')}` : ''}`;
   const keyDown = (event: KeyboardEvent<SVGGElement>, id: string) => {
     if (event.key === 'Enter' || event.key === ' ') {
       event.preventDefault();
@@ -865,7 +865,7 @@ export function Swimlane({
                 const isRunning = isPoint && item.status === 'running';
                 const name = isRunning
                   ? `${statusLabel('running')} · ${itemLabel(item)}`
-                  : `${glyph[item.status] ?? ''}${itemLabel(item)}`;
+                  : `${item.endBeforeStart ? '! ' : (glyph[item.status] ?? '')}${itemLabel(item)}`;
                 // Bars running past the view are cut at its edges and marked ◂ ▸.
                 const cutLeft = !isPoint && x < 0;
                 const cutRight = !isPoint && x + barWidth > fit;

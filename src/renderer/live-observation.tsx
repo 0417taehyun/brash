@@ -278,6 +278,14 @@ export function LiveObservation({ session, bridge }: { session: Session; bridge:
           }}
         >
           <Heading level={3}>{t('선택한 관측', 'Selected observation')}</Heading>
+          {current?.endBeforeStart && (
+            <Text>
+              {t(
+                '종료 시각이 시작보다 이릅니다. 원본 기록의 오류로 보고 길이를 그리지 않았습니다.',
+                'The end is recorded before the start. It is treated as a broken record, so no length is drawn.',
+              )}
+            </Text>
+          )}
           {!selection && current?.kind === 'user' && <Text>{current.detail}</Text>}
           {group && group.run.observations === undefined ? (
             <Text>

@@ -108,9 +108,10 @@ test('any item without a start time switches the scope to an order axis', () => 
   assert.ok(slots.every((width) => Math.abs(width - slots[0]) < 1e-9));
 });
 
-test('an end earlier than its start is drawn as a point, and the item cap is reported', () => {
+test('an end earlier than its start is drawn as a point marked broken, and the item cap is reported', () => {
   const { items } = historyLaneItems([event('z', 'tool', 'Bash', 'completed', 5, 2)], 'claude');
   assert.equal(items[0].end, null);
+  assert.equal(items[0].endBeforeStart, true);
   const many = Array.from({ length: 5 }, (_, i) => ({ ...items[0], id: `z${i}` }));
   const layout = layoutLanes(many, 3);
   assert.equal(layout.truncated, 2);
