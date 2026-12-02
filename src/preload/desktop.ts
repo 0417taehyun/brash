@@ -59,8 +59,6 @@ const bridge: DesktopBridge = {
   historyRead: async (provider, id, cursor) =>
     parseHistoryTranscript(await ipcRenderer.invoke('brash:historyRead', provider, id, cursor)),
   snapshot: async () => parseState(await ipcRenderer.invoke('brash:snapshot')),
-  createDemo: async (provider) =>
-    requireString(await ipcRenderer.invoke('brash:createDemo', provider), 'sessionId', 100),
   openProject: async (provider, locale) => {
     const result: unknown = await ipcRenderer.invoke('brash:openProject', provider, locale);
     return result === null ? null : requireString(result, 'sessionId', 100);

@@ -151,9 +151,6 @@ function registerIpc() {
       parseHistoryCursor(cursor),
     ),
   );
-  ipcMain.handle('brash:createDemo', (event, value: unknown) =>
-    verified(event).create(requireProvider(value)),
-  );
   ipcMain.handle('brash:openProject', async (event, value: unknown, locale: unknown) => {
     const api = verified(event);
     const provider = requireProvider(value);

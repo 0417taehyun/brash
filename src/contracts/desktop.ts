@@ -130,7 +130,6 @@ export type DesktopBridge = MemoryBridge &
     ): Promise<HistoryTranscript>;
     resumeHistory: (provider: Provider, id: string) => Promise<string>;
     snapshot: () => Promise<DesktopState>;
-    createDemo: (provider: Provider) => Promise<string>;
     openProject: (provider: Provider, locale?: 'ko' | 'en') => Promise<string | null>;
     send: (input: SendInput) => Promise<void>;
     attach: (sessionId: string, locale?: 'ko' | 'en') => Promise<Attachment[]>;

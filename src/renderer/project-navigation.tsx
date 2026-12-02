@@ -11,7 +11,6 @@ import { CommandPalette, CommandPaletteInput } from '@astryxdesign/core/CommandP
 import { createStaticSource } from '@astryxdesign/core/Typeahead';
 import {
   ArrowPathIcon,
-  BeakerIcon,
   ChatBubbleLeftRightIcon,
   ExclamationTriangleIcon,
   FolderOpenIcon,
@@ -49,7 +48,7 @@ export function ProjectNavigation({
   activeHistory: HistorySession | null;
   onApp: (id: string) => void;
   onHistory: (session: HistorySession) => void;
-  onCreate: (demo: boolean) => void;
+  onCreate: () => void;
   canCreate: boolean;
   busy: boolean;
 }) {
@@ -135,26 +134,15 @@ export function ProjectNavigation({
                   icon={<Icon icon={FolderOpenIcon} size="sm" />}
                   onClick={() => setPickerOpen(true)}
                 />
-                <HStack gap={1}>
-                  <IconButton
-                    label={t('프로젝트 열기', 'Open project')}
-                    tooltip={t('프로젝트 열기', 'Open project')}
-                    icon={<Icon icon={PlusIcon} />}
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => onCreate(false)}
-                    isDisabled={!canCreate || busy}
-                  />
-                  <IconButton
-                    label={t('새 데모 작업', 'New demo')}
-                    tooltip={t('새 데모 작업', 'New demo')}
-                    icon={<Icon icon={BeakerIcon} />}
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => onCreate(true)}
-                    isDisabled={!canCreate || busy}
-                  />
-                </HStack>
+                <IconButton
+                  label={t('프로젝트 열기', 'Open project')}
+                  tooltip={t('프로젝트 열기', 'Open project')}
+                  icon={<Icon icon={PlusIcon} />}
+                  variant="ghost"
+                  size="sm"
+                  onClick={onCreate}
+                  isDisabled={!canCreate || busy}
+                />
               </HStack>
               <HStack gap={2} vAlign="center">
                 <TextInput
@@ -210,7 +198,7 @@ export function ProjectNavigation({
             <SideNavItem
               label={t('프로젝트 열기', 'Open project')}
               icon={<Icon icon={PlusIcon} size="sm" />}
-              onClick={() => onCreate(false)}
+              onClick={onCreate}
               isDisabled={!canCreate || busy}
             />
           </>

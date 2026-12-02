@@ -496,13 +496,11 @@ export default function DesktopApp() {
       setError(errorText(cause));
     }
   };
-  const createSession = async (demo: boolean) => {
+  const openProject = async () => {
     if (!bridge || busy) return;
     setBusy(true);
     await operate(async () => {
-      const id = demo
-        ? await bridge.createDemo(provider)
-        : await bridge.openProject(provider, locale);
+      const id = await bridge.openProject(provider, locale);
       if (id) {
         navigation.current++;
         setHistorySession(null);
@@ -598,8 +596,8 @@ export default function DesktopApp() {
       activeHistory={historySession}
       canCreate={canUseProvider}
       busy={busy}
-      onCreate={(demo) => {
-        void createSession(demo);
+      onCreate={() => {
+        void openProject();
       }}
       onApp={(id) => {
         navigation.current++;
@@ -623,8 +621,8 @@ export default function DesktopApp() {
       </Heading>
       <Text>
         {t(
-          '새 데모 작업으로 별도 폴더에서 시작하거나 기존 프로젝트를 선택하세요.',
-          'Start a demo in a separate folder, or open an existing project.',
+          '사이드바의 프로젝트 열기(+)로 작업할 폴더를 선택하세요.',
+          'Choose a folder to work in with Open project (+) in the sidebar.',
         )}
       </Text>
       <Small>
