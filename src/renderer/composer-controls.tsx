@@ -85,7 +85,7 @@ export function ComposerControls({
         <DropdownMenu
           placement="above"
           button={{
-            label: `${names[selection.provider]}${native ? t(' · 기존 세션', ' · Existing session') : ''}`,
+            label: `${names[selection.provider]}${native ? t(' · 기존 대화', ' · Existing conversation') : ''}`,
             variant: 'ghost',
             size: 'sm',
             isDisabled: disabled,
