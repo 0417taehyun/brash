@@ -351,7 +351,7 @@ function Timeline({
     <svg
       viewBox={`0 0 1030 ${sorted.length * 44 + 70}`}
       width="100%"
-      style={{ minWidth: 1030, display: 'block' }}
+      style={{ minWidth: 'calc(var(--spacing-12) * 24)', display: 'block' }}
       role="group"
       aria-label={tree ? 'Trace waterfall' : 'Provider lanes'}
     >
@@ -578,7 +578,7 @@ function Swimlanes({
           <svg
             viewBox={`0 0 1100 ${rows.length * 64 + 65}`}
             width="100%"
-            style={{ minWidth: 1100, display: 'block' }}
+            style={{ minWidth: 'calc(var(--spacing-12) * 26)', display: 'block' }}
             role="group"
             aria-label={tr({ en: 'Grouped execution timeline', ko: '그룹 실행 타임라인' })}
           >
@@ -1213,7 +1213,7 @@ export default function ObservabilityPreview() {
                           <svg
                             viewBox="0 0 940 380"
                             width="100%"
-                            style={{ minWidth: 720 }}
+                            style={{ minWidth: 'calc(var(--spacing-12) * 17)' }}
                             role="img"
                             aria-label={t('정적 아키텍처', 'Static architecture')}
                           >

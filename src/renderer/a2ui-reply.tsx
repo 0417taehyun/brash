@@ -187,7 +187,10 @@ function Explanation({
       ) : (
         <HStack gap={4} wrap="wrap" align="stretch">
           {component.choices.map((choice) => (
-            <VStack key={choice.id} style={{ flex: '1 1 12rem', minWidth: 0 }}>
+            <VStack
+              key={choice.id}
+              style={{ flex: '1 1 calc(var(--spacing-12) * 4)', minWidth: 0 }}
+            >
               <Card>
                 <VStack gap={3}>
                   <Button

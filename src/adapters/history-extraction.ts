@@ -134,7 +134,7 @@ export function extractHistoryEvidence(
       }
       if (type === 'userMessage') {
         const text = Array.isArray(row.content)
-          ? (row.content as unknown[])
+          ? row.content
               .filter(record)
               .filter((part) => part.type === 'text')
               .map((part) => string(part.text))

@@ -210,6 +210,7 @@ export function DocumentViewer({
           </Text>
           {view.data.kind === 'html' && view.data.previewUrl ? (
             <>
+              {/* eslint-disable-next-line no-restricted-syntax -- Astryx has no sandboxed frame; the Viewer must isolate agent HTML. */}
               <iframe
                 title={`${t('뷰어', 'Viewer')}: ${view.data.name}`}
                 src={view.data.previewUrl}
@@ -218,7 +219,7 @@ export function DocumentViewer({
                 style={{
                   width: '100%',
                   flex: 1,
-                  minHeight: '28rem',
+                  minHeight: '60vh',
                   border: 'var(--border-width) solid var(--color-border)',
                   borderRadius: 'var(--radius-container)',
                   background: 'var(--color-background-surface)',
@@ -232,6 +233,7 @@ export function DocumentViewer({
               </Text>
             </>
           ) : view.data.kind === 'image' ? (
+            // eslint-disable-next-line no-restricted-syntax -- Astryx has no plain image element; Thumbnail and Lightbox crop or cover the page.
             <img
               src={view.data.content}
               alt={view.data.name}

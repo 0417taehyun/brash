@@ -20,6 +20,8 @@ export default tseslint.config(
       '@typescript-eslint/consistent-type-imports': 'error',
       '@typescript-eslint/no-non-null-assertion': 'error',
       '@typescript-eslint/switch-exhaustiveness-check': 'error',
+      // A cast hides a wrong shape; narrow with a check instead. `as const` stays allowed.
+      '@typescript-eslint/consistent-type-assertions': ['error', { assertionStyle: 'never' }],
     },
   },
   {
@@ -44,6 +46,30 @@ export default tseslint.config(
           message: 'Renderer cannot access Node process APIs.',
         },
         { object: 'window', property: 'require', message: 'Renderer cannot load Node modules.' },
+      ],
+      // The Astryx rules in AGENTS.md: components do layout, tokens do colour and size.
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector:
+            'JSXOpeningElement[name.type="JSXIdentifier"][name.name=/^[a-z]/]:not([name.name=/^(svg|g|rect|text|tspan|path|circle|line|title|defs|pattern|marker)$/])',
+          message:
+            'Use an Astryx component instead of a raw HTML element (AGENTS.md). SVG drawing elements are allowed.',
+        },
+        {
+          selector: 'Literal[value=/^#[0-9a-fA-F]{3,8}$/]',
+          message:
+            'Use a colour token such as var(--color-text-primary) instead of a raw hex colour.',
+        },
+        {
+          selector:
+            'JSXAttribute[name.name="style"] Property:not([key.name=/^(flex|flexGrow|flexShrink|opacity|zIndex|order|fontWeight|lineHeight)$/]) > Literal[value>0]',
+          message: 'Use a spacing or size token instead of a raw pixel number in style.',
+        },
+        {
+          selector: 'JSXAttribute[name.name="style"] Literal[value=/\\d(px|rem|em)\\b/]',
+          message: 'Use a spacing or size token instead of a raw px, rem or em value in style.',
+        },
       ],
     },
   },

@@ -885,8 +885,8 @@ export class DesktopService {
       this.dependencies.models.close(),
       this.dependencies.skills.close(),
     ]);
-    const errors = outcomes.flatMap((result) =>
-      result.status === 'rejected' ? [result.reason as unknown] : [],
+    const errors = outcomes.flatMap((result): unknown[] =>
+      result.status === 'rejected' ? [result.reason] : [],
     );
     if (errors.length === 1) throw errors[0];
     if (errors.length)
