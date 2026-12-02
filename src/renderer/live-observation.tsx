@@ -242,6 +242,7 @@ export function LiveObservation({ session, bridge }: { session: Session; bridge:
         <VStack gap={3} style={{ flex: '1 1 calc(var(--spacing-10) * 14)', minWidth: 0 }}>
           {runs.length > 0 && (
             <Swimlane
+              scope={`${session.id}:${activeRun}`}
               items={scoped}
               matches={matches}
               selected={current?.id ?? ''}

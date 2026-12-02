@@ -117,6 +117,7 @@ export function HistoryObservability({
         <HStack gap={4} wrap="wrap" vAlign="start" style={{ minWidth: 0 }}>
           <VStack style={{ flex: '3 1 calc(var(--spacing-10) * 14)', minWidth: 0 }}>
             <Swimlane
+              scope={active}
               items={scoped}
               matches={matches}
               selected={current?.id ?? ''}

@@ -81,12 +81,14 @@ function clock(ms: number, step: number) {
   const hours = Math.floor(ms / 3600000);
   const minutes = Math.floor((ms % 3600000) / 60000);
   const seconds = ((ms % 60000) / 1000).toFixed(digits);
-  if (hours) return `${hours}h ${String(minutes).padStart(2, '0')}m`;
+  if (hours)
+    return `${hours}h ${String(minutes).padStart(2, '0')}m${step < 60000 ? ` ${seconds}s` : ''}`;
   if (minutes) return step >= 60000 ? `${minutes}m` : `${minutes}m ${seconds}s`;
   return `${seconds}s`;
 }
 
 export function Swimlane({
+  scope,
   items,
   matches,
   selected,
@@ -95,6 +97,8 @@ export function Swimlane({
   itemLabel,
   statusLabel,
 }: {
+  /** The range shown (a request, a run or all); zoom starts over when it changes. */
+  scope: string;
   items: readonly LaneItem[];
   matches: (item: LaneItem) => boolean;
   selected: string;
@@ -106,8 +110,8 @@ export function Swimlane({
   const { t, locale } = useLocale();
   const [fit, setFit] = useState(640);
   const frame = useMemo(() => axisFrame(items), [items]);
-  // A new range (another request, run or axis) starts unzoomed; a live run that grows keeps its zoom.
-  const key = `${frame.axis}:${frame.origin ?? ''}:${items[0]?.id ?? ''}`;
+  // Another range or axis starts unzoomed; a live run that grows keeps its zoom.
+  const key = `${scope}:${frame.axis}`;
   const [zoom, setZoom] = useState<ZoomState & { key: string }>({ key, ...fitted });
   const [drawing, setBand] = useState<{ where: Drag['where']; x0: number; x1: number } | null>(
     null,
@@ -117,6 +121,8 @@ export function Swimlane({
   const suppressClick = useRef(false);
   const plot = useRef<HTMLElement>(null);
   const surface = useRef<SVGSVGElement>(null);
+  // Forget the old zoom when the range changes, so coming back to a range starts unzoomed too.
+  if (zoom.key !== key) setZoom({ key, ...fitted });
   const state: ZoomState = zoom.key === key ? zoom : fitted;
   const update = (next: (current: ZoomState) => ZoomState) =>
     setZoom((previous) => ({ key, ...next(previous.key === key ? previous : fitted) }));
@@ -216,6 +222,12 @@ export function Swimlane({
   const chosen = placed.find((entry) => entry.item.id === selected);
   const middle = () =>
     chosen && visible(chosen) ? (chosen.u0 + chosen.u1) / 2 : (view.a + view.b) / 2;
+  // Failures and waits outside the view would otherwise vanish while zoomed in.
+  const offscreen = keyboardOrder.filter((entry) => !visible(entry));
+  const offFailed = offscreen.filter((entry) => entry.item.status === 'failed').length;
+  const offWaiting = offscreen.filter((entry) =>
+    ['waiting', 'requested'].includes(entry.item.status),
+  ).length;
   const fitsChosen =
     !!chosen &&
     chosen.item.end !== null &&
@@ -239,7 +251,7 @@ export function Swimlane({
   for (let u = Math.ceil(view.a / step) * step; u <= view.b + 1e-9 && ticks.length < 200; u += step)
     ticks.push(u);
   const tickLabel = (u: number) =>
-    frame.axis === 'time' ? clock(u, step) : `#${Math.max(1, Math.round(u))}`;
+    frame.axis === 'time' ? clock(u, step) : `#${Math.floor(u) + 1}`;
   const unitChoices =
     frame.axis === 'time'
       ? units.filter(([unit]) => {
@@ -293,13 +305,14 @@ export function Swimlane({
   };
   const plotKey = (event: KeyboardEvent<SVGSVGElement>) => {
     if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) return;
-    const pressed = event.key.toLowerCase();
+    // Physical keys, so W/S/A/D also work while a Korean input source is on.
+    const pressed = event.key === 'Escape' ? 'escape' : event.code;
     const center = middle();
-    if (pressed === 'w' || pressed === 's')
+    if (pressed === 'KeyW' || pressed === 'KeyS')
       update((current) => {
         const limit = current.steps.at(-1) ?? root;
         const shown = current.view ?? limit;
-        const next = (shown.b - shown.a) * (pressed === 'w' ? 0.5 : 2);
+        const next = (shown.b - shown.a) * (pressed === 'KeyW' ? 0.5 : 2);
         return showRange(
           current,
           clampRange({ a: center - next / 2, b: center + next / 2 }, limit, min),
@@ -307,23 +320,26 @@ export function Swimlane({
           min,
         );
       });
-    else if (pressed === 'a' || pressed === 'd')
+    else if (pressed === 'KeyA' || pressed === 'KeyD')
       update((current) => {
         const shown = current.view ?? current.steps.at(-1) ?? root;
-        const moved = ((pressed === 'a' ? -1 : 1) * (shown.b - shown.a)) / 3;
+        const moved = ((pressed === 'KeyA' ? -1 : 1) * (shown.b - shown.a)) / 3;
         return showRange(current, { a: shown.a + moved, b: shown.b + moved }, root, min);
       });
-    else if (pressed === '0') update((current) => ({ steps: current.steps, view: null }));
+    else if (pressed === 'Digit0' || pressed === 'Numpad0')
+      update((current) => ({ steps: current.steps, view: null }));
     else if (pressed === 'escape' && state.steps.length)
       update((current) => ({ steps: current.steps.slice(0, -1), view: null }));
     else return;
     event.preventDefault();
+    // The focused item may leave the view; keep focus on the plot so the next key still works.
+    event.currentTarget.focus({ preventScroll: true });
   };
   const offset = (event: PointerEvent<SVGSVGElement>) =>
     Math.max(0, Math.min(fit, event.clientX - event.currentTarget.getBoundingClientRect().left));
   const overviewDown = (event: PointerEvent<SVGSVGElement>) => {
     if (event.button !== 0) return;
-    const part = (event.target as Element).getAttribute('data-part');
+    const part = event.target instanceof Element ? event.target.getAttribute('data-part') : null;
     event.currentTarget.setPointerCapture(event.pointerId);
     drag.current = {
       where: 'overview',
@@ -417,10 +433,21 @@ export function Swimlane({
     drag.current = null;
     setBand(null);
     if (!current.moved) return;
+    // Ignore only the click this drag produces, not a later one without a pointerdown.
     suppressClick.current = true;
+    setTimeout(() => {
+      suppressClick.current = false;
+    });
     if (current.kind !== 'zoom') return;
+    // Kept inside the view, so a drag into the side margin never leaves the current zoom step.
     const at = (x: number) =>
-      current.from.a + ((x - edge) / inner) * (current.from.b - current.from.a);
+      Math.max(
+        current.from.a,
+        Math.min(
+          current.from.b,
+          current.from.a + ((x - edge) / inner) * (current.from.b - current.from.a),
+        ),
+      );
     const x = offset(event);
     update((zoomed) => zoomInto(zoomed, { a: at(current.x0), b: at(x) }, root, min));
   };
@@ -544,8 +571,8 @@ export function Swimlane({
       {layout.truncated > 0 && (
         <Text role="status">
           {t(
-            `표시 상한: 앞 ${total}개만 그렸습니다(${layout.truncated}개 생략). 범위를 좁히세요. 일치 수도 그린 항목 기준입니다.`,
-            `Display limit: drew the first ${total} items (${layout.truncated} omitted). Narrow the range; match counts cover drawn items only.`,
+            `표시 상한: 앞 ${total}개만 그렸습니다(${layout.truncated}개 생략). 생략된 항목은 확대해도 보이지 않습니다. 범위에서 더 짧은 요청이나 실행을 고르세요. 일치 수도 그린 항목 기준입니다.`,
+            `Display limit: drew the first ${total} items (${layout.truncated} omitted). Omitted items do not appear when you zoom; pick a shorter request or run in Range. Match counts cover drawn items only.`,
           )}
         </Text>
       )}
@@ -596,6 +623,7 @@ export function Swimlane({
             onPointerMove={overviewMove}
             onPointerUp={overviewUp}
             onPointerCancel={cancel}
+            onLostPointerCapture={cancel}
             onDoubleClick={() => setZoom({ key, ...fitted })}
             style={{
               flex: 'none',
@@ -763,7 +791,7 @@ export function Swimlane({
               width={fit}
               height={height}
               role="group"
-              tabIndex={-1}
+              tabIndex={shownOrder.length ? -1 : 0}
               aria-label={t(
                 '주체별 타임라인 · ←/→로 항목 이동, Enter로 선택 · 끌어서 구간 확대 · W/S 확대·축소 · A/D 좌우 이동 · 0 맞춤 · Esc 한 단계 위',
                 'Swimlane timeline · ←/→ to move between items, Enter to select · drag to zoom into a range · W/S zoom · A/D pan · 0 fit · Esc up one level',
@@ -773,6 +801,7 @@ export function Swimlane({
               onPointerMove={plotMove}
               onPointerUp={plotUp}
               onPointerCancel={cancel}
+              onLostPointerCapture={cancel}
               onPointerLeave={() => {
                 if (drag.current?.where === 'plot' && !drag.current.moved) drag.current = null;
               }}
@@ -970,11 +999,19 @@ export function Swimlane({
       <HStack gap={2} wrap="wrap" vAlign="center" hAlign="between">
         <Text type="supporting">
           {t(
-            '차선에서 끌면 그 구간으로 확대 · 눈금 줄을 끌거나 Shift+끌기로 이동 · 막대를 두 번 누르면 맞춰 확대 · Ctrl/⌘+휠 확대',
+            '레인에서 끌면 그 구간으로 확대 · 눈금 줄을 끌거나 Shift+끌기로 이동 · 막대를 두 번 누르면 맞춰 확대 · Ctrl/⌘+휠 확대',
             'Drag on the lanes to zoom into that range · drag the tick ruler or Shift+drag to pan · double-click a bar to zoom to it · Ctrl/⌘+wheel to zoom',
           )}
         </Text>
         <HStack gap={1} vAlign="center">
+          {(offFailed > 0 || offWaiting > 0) && (
+            <Text type="supporting" role="status">
+              {t(
+                `보는 구간 밖 · 실패 ${offFailed}개 · 대기 ${offWaiting}개`,
+                `Outside the view · ${offFailed} failed · ${offWaiting} waiting`,
+              )}
+            </Text>
+          )}
           <Button
             size="sm"
             variant="ghost"
