@@ -30,7 +30,12 @@ The `domain` rules are reserved: there is no `src/domain/` yet. Do not add wrapp
 ## Guardrails
 
 - Dependency-cruiser (`.dependency-cruiser.cjs`): the layer table above; import cycles and unresolved imports, including type-only edges. Domain, contracts and application import no Node or external packages. Preload may import Electron only. Renderer imports no Node built-ins or Electron, and no literal `process.getBuiltinModule`. Renderer `*-model.ts` files import no React, Astryx or `.tsx` (`renderer-models-stay-pure`).
-- ESLint (`eslint.config.mjs`): typed TypeScript rules; no type assertions; no Node globals in renderer. In renderer, Astryx components instead of raw HTML elements (SVG allowed), no hex colours, no raw `px`/`rem`/`em` in `style`, letter and digit shortcuts matched by `event.code`, and the React Hooks rules for hook order and effect dependencies.
+- TypeScript (`tsconfig.json`): `strict`, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes` and `verbatimModuleSyntax`.
+- ESLint (`eslint.config.mjs`), with inline `eslint-disable` comments turned off so a rule can only be relaxed in the config:
+  - No `any`: not written, not taken from a `catch` or rejection callback, not used from an untyped value (`no-unsafe-*`), and no `@ts-ignore`, `@ts-expect-error` or `@ts-nocheck`. No type assertions or non-null assertions; values from outside are narrowed with checks.
+  - Type-only imports, exhaustive `switch`, no floating promises, no `console`, camelCase and PascalCase names, kebab-case file names.
+  - Renderer: no Node globals; Astryx components instead of raw HTML elements (SVG allowed; `iframe` and `img` only in `artifact-viewer.tsx`); no hex colours or raw `px`/`rem`/`em` in `style`; shortcuts by `event.code`; React Hooks rules; the screen says 대화, never 세션 (design previews excepted).
+- Prettier formats everything; `.npmrc` saves exact versions and CI installs with `npm ci`.
 - `npm run theme:check`: the theme source compiles to the committed theme, and `astryx doctor` passes on the built renderer.
 
 A source file with no imports can evade the layer-path rule; reviewers must still keep new files in the named layers.

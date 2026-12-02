@@ -34,7 +34,6 @@ Brash uses your existing CLI login; it never asks for API keys. Conversations ar
 ## Learn more
 
 - [Architecture](docs/architecture.md): layers, data and privacy, limitations
-- [Coding standards](CODING_STANDARDS.md): how to change and check the code
 - [Glossary](GLOSSARY.md)
 
 This is a development build. See [Limitations](docs/architecture.md#limitations) before using it on real projects.

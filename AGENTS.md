@@ -40,9 +40,12 @@ To remove this block, run `astryx init --remove-agents`, which removes it from t
 
 ## Project engineering rules
 
-- Read `CODING_STANDARDS.md`, `docs/architecture.md` and `GLOSSARY.md` before changing code. `CODING_STANDARDS.md` says what to run before handoff.
-- Source imports follow `.dependency-cruiser.cjs`. Do not suppress a violation without a documented, tested boundary change.
+Rules live in tools: `tsconfig.json` (strict), `eslint.config.mjs` (no `any`, no type assertions, no inline disables, Astryx and naming rules), Prettier, `.dependency-cruiser.cjs` and `npm run theme:check`. `npm run check` runs them all with tests and builds; run it before handoff, and `npm run preview:export` when a preview changes. What tools cannot check:
+
+- Read `docs/architecture.md` and `GLOSSARY.md` before changing code. Relax a lint or dependency rule only in its config file, scoped to the files that need it, with the reason in a comment; a boundary change also needs a failing example in `tests/architecture.test.mjs`.
+- Prefer a lint or dependency rule over a test when a rule can block the mistake. Test only logic at a stable public boundary. Tests never touch user workspaces, real credentials, the network or a model.
+- Never report a failed, cancelled or unknown result as success: a cancel request is not a confirmed stop, and unknown usage is not zero. Do not claim CI, browser QA or a real run passed when only local checks ran; Provider behaviour and Electron runtime security need a real macOS run.
+- Colour is never the only sign of a state, and loading, failure, cancelled and empty states are part of every flow.
 - Design previews (`src/renderer/*-preview.tsx`) stay clearly labelled and disconnected from real tools; never wire their mock controls to live actions. Only the desktop app runs installed Providers, through narrow validated IPC and host approvals.
-- Provider probes and Electron runtime security need evidence from a real run, not only `npm run check`.
 - Commit, push or publish only when the user asks.
 - The Astryx block above is maintained by its CLI; add project guidance here, outside it.

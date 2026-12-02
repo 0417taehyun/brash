@@ -34,7 +34,6 @@ Brash는 기존 CLI 로그인을 그대로 쓰고, API 키를 묻지 않습니�
 ## 더 알아보기
 
 - [Architecture](docs/architecture.md): 레이어, 데이터와 개인정보, 한계
-- [Coding standards](CODING_STANDARDS.md): 코드를 바꾸고 확인하는 방법
 - [Glossary](GLOSSARY.md)
 
 개발 버전입니다. 실제 프로젝트에 쓰기 전에 [Limitations](docs/architecture.md#limitations)를 확인하세요.
