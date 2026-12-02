@@ -90,86 +90,85 @@ function metadata(value: unknown, provider: HistoryProvider, archived: boolean):
     archived: provider === 'claude' ? row.archived === true : archived,
   };
 }
+// Tool calls and reasoning belong in Observability; the transcript shows only what was said.
+const hiddenBlock = (kind: unknown) =>
+  kind === 'tool_use' ||
+  kind === 'tool_result' ||
+  (typeof kind === 'string' && /thinking|reasoning/i.test(kind));
+const codexHidden = [
+  'reasoning',
+  'commandExecution',
+  'fileChange',
+  'mcpToolCall',
+  'dynamicToolCall',
+  'webSearch',
+  'imageView',
+  'imageGeneration',
+  'collabAgentToolCall',
+];
 function content(value: unknown): string {
   if (typeof value === 'string') return value;
   if (!Array.isArray(value)) throw new Error('대화 내용 형식이 올바르지 않습니다.');
   if (value.length > 1000) throw new Error('메시지의 내용 블록이 너무 많습니다.');
   return value
-    .map((entry) => {
+    .flatMap((entry) => {
       const block = object(entry);
       const kind = text(block.type, 80);
+      if (hiddenBlock(kind)) return [];
       if (kind === 'text' || kind === 'input_text' || kind === 'output_text')
         return text(block.text, 20001);
-      if (kind === 'tool_use') return `[도구 요청: ${text(block.name, 100)} · 입력 인자 생략]`;
-      if (kind === 'tool_result')
-        return `[도구 결과: ${block.is_error === true ? '오류' : '기록 있음'} · 원문 생략]`;
       if (/image/i.test(kind)) return '[이미지 첨부 · 원본 내용은 이 보기에서 표시하지 않습니다.]';
       if (/document|file/i.test(kind))
         return '[문서 첨부 · 원본 내용은 이 보기에서 표시하지 않습니다.]';
       if (/audio|video/i.test(kind))
         return '[음성·동영상 첨부 · 원본 내용은 이 보기에서 표시하지 않습니다.]';
-      if (/thinking|reasoning/i.test(kind)) return '[추론 블록 · 표시 생략]';
       return `[지원하지 않는 내용 블록: ${kind}]`;
     })
     .join('\n');
 }
-function claudeMessage(value: unknown): HistoryMessage {
+function claudeMessage(value: unknown): HistoryMessage[] {
   const row = object(value);
   const body = object(row.message);
   const id = text(row.uuid, 200);
   const role = row.type;
   if (role !== 'user' && role !== 'assistant' && role !== 'system')
     throw new Error('Claude 대화 역할이 올바르지 않습니다.');
-  const toolOnly =
+  if (
     Array.isArray(body.content) &&
     body.content.length > 0 &&
-    body.content.every(
-      (block: unknown) =>
-        isRecord(block) && (block.type === 'tool_use' || block.type === 'tool_result'),
-    );
-  return {
-    id,
-    role: toolOnly ? 'tool' : role === 'system' ? 'notice' : role,
-    text: content(body.content) || '[텍스트 없는 메시지]',
-  };
+    body.content.every((block: unknown) => isRecord(block) && hiddenBlock(block.type))
+  )
+    return [];
+  return [
+    {
+      id,
+      role: role === 'system' ? 'notice' : role,
+      text: content(body.content) || '[텍스트 없는 메시지]',
+    },
+  ];
 }
-function codexMessage(value: unknown): HistoryMessage {
+function codexMessage(value: unknown): HistoryMessage[] {
   const wrapper = object(value);
   const row = object(wrapper.item);
   const id = `${text(wrapper.turnId, 200)}:${text(row.id, 200)}`;
   const kind = text(row.type, 100);
+  if (codexHidden.includes(kind)) return [];
   if (kind === 'userMessage')
-    return { id, role: 'user', text: content(row.content) || '[텍스트 없는 메시지]' };
+    return [{ id, role: 'user', text: content(row.content) || '[텍스트 없는 메시지]' }];
   if (kind === 'agentMessage') {
     const moderation = isRecord(row.moderation) ? row.moderation : null;
     const display = moderation && isRecord(moderation.display) ? moderation.display : null;
     if (display && display.mode !== 'show')
-      return { id, role: 'notice', text: '[Provider가 이 응답의 표시를 제한했습니다.]' };
-    return { id, role: 'assistant', text: text(row.text, 20001) || '[텍스트 없는 메시지]' };
+      return [{ id, role: 'notice', text: '[Provider가 이 응답의 표시를 제한했습니다.]' }];
+    return [{ id, role: 'assistant', text: text(row.text, 20001) || '[텍스트 없는 메시지]' }];
   }
-  if (kind === 'reasoning') return { id, role: 'notice', text: '[추론 기록 · 표시 생략]' };
-  if (
-    [
-      'commandExecution',
-      'fileChange',
-      'mcpToolCall',
-      'dynamicToolCall',
-      'webSearch',
-      'imageView',
-      'imageGeneration',
-      'collabAgentToolCall',
-    ].includes(kind)
-  )
-    return {
+  return [
+    {
       id,
-      role: 'tool',
-      text: `[도구 기록: ${kind}${typeof row.status === 'string' ? ` · ${row.status.slice(0, 80)}` : ''} · 입력·출력 원문 생략]`,
-    };
-  return {
-    id,
-    role: 'notice',
-    text: `[기타 기록: ${kind} · 원문은 이 보기에서 표시하지 않습니다.]`,
-  };
+      role: 'notice',
+      text: `[기타 기록: ${kind} · 원문은 이 보기에서 표시하지 않습니다.]`,
+    },
+  ];
 }
 function boundMessages(messages: HistoryMessage[], notices: string[]): HistoryMessage[] {
   let remaining = 240000;
@@ -362,7 +361,7 @@ export function createHistoryReader(
               await sources.claudeMessages(id, { offset: position.offset, limit: 101 }),
               101,
             );
-            messages = entries.slice(0, 100).map(claudeMessage);
+            messages = entries.slice(0, 100).flatMap(claudeMessage);
             if (entries.length > 100)
               nextCursor = issue(provider, id, { ...position, offset: position.offset + 100 });
           } else {
@@ -375,7 +374,7 @@ export function createHistoryReader(
               }),
             );
             const entries = rows(response.data, 100);
-            messages = entries.map(codexMessage);
+            messages = entries.flatMap(codexMessage);
             const next = nativeCursor(response.nextCursor);
             if (next) nextCursor = issue(provider, id, { ...position, native: next });
           }

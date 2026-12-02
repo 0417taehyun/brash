@@ -77,7 +77,7 @@ test('history discovers pageable projects and archived records with opaque idemp
   assert.ok(requests.every((x) => x.params.useStateDbOnly === true));
 });
 
-test('transcripts keep chronological pages and truthful summaries without executing or copying tool inputs', async () => {
+test('transcripts keep chronological pages and show what was said, not tool calls or their inputs', async () => {
   const calls = [];
   const history = Array.from({ length: 101 }, (_, n) => ({
     uuid: id(n + 1),
@@ -108,12 +108,11 @@ test('transcripts keep chronological pages and truthful summaries without execut
   await assert.rejects(reader.read('claude', id(1), null), /목록/);
   await reader.list('claude', null);
   const first = await reader.read('claude', id(1), null);
-  assert.equal(first.messages.length, 100);
-  assert.equal(first.messages[1].role, 'tool');
-  assert.equal(first.messages[2].role, 'tool');
+  assert.equal(first.messages.length, 98, 'tool-only records are not listed');
+  assert.equal(first.messages[1].text, 'message-3');
   assert.match(first.messages[0].text, /first/);
   assert.match(first.messages[0].text, /이미지/);
-  assert.match(first.messages[0].text, /Write/);
+  assert.doesNotMatch(first.messages[0].text, /Write|도구/);
   assert.doesNotMatch(JSON.stringify(first), /DO_NOT_SHOW/);
   const next = await reader.read('claude', id(1), first.nextCursor);
   assert.equal(next.messages[0].text, 'message-100');
@@ -178,11 +177,12 @@ test('Codex item wrapper conversion preserves unknown records and enforces visib
   assert.equal(request.sortDirection, 'asc');
   assert.deepEqual(
     page.messages.map((m) => m.role),
-    ['user', 'assistant', 'tool', 'notice', 'notice'],
+    ['user', 'assistant', 'notice', 'notice'],
+    'tool items are not listed',
   );
   assert.match(page.messages[0].text, /이미지/);
   assert.ok(page.messages[1].text.length <= 20100);
-  assert.match(page.messages[3].text, /futureRecord/);
+  assert.match(page.messages[2].text, /futureRecord/);
   assert.doesNotMatch(JSON.stringify(page), /DO_NOT_SHOW/);
   assert.ok(page.notices.some((x) => /일부/.test(x)));
 });

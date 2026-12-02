@@ -239,19 +239,16 @@ export function CliHistoryTranscript({
         ))}
       </VStack>
       <Divider />
-      {!messages.length && status === 'ready' && (
+      {!messages.length && status === 'ready' && !nextCursor && (
         <Text>{t('표시할 대화 메시지가 없습니다.', 'No messages to display.')}</Text>
       )}
       {messages.map((message) =>
-        message.role === 'tool' || message.role === 'notice' ? (
+        message.role === 'notice' ? (
           <Collapsible
             key={message.id}
             trigger={
               <Text type="supporting">
-                {message.role === 'tool'
-                  ? t('도구 기록', 'Tool history')
-                  : t('기록 안내', 'History note')}{' '}
-                · {message.text.split('\n')[0]?.slice(0, 100)}
+                {t('기록 안내', 'History note')} · {message.text.split('\n')[0]?.slice(0, 100)}
               </Text>
             }
             defaultIsOpen={false}

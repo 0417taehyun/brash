@@ -14,7 +14,7 @@ export type HistoryPage = {
 };
 export type HistoryMessage = {
   id: string;
-  role: 'user' | 'assistant' | 'tool' | 'notice';
+  role: 'user' | 'assistant' | 'notice';
   text: string;
 };
 export type HistoryTranscript = {
@@ -77,13 +77,17 @@ export function parseHistoryTranscript(value: unknown): HistoryTranscript {
       !record(message) ||
       !string(message.id) ||
       !string(message.text) ||
-      !['user', 'assistant', 'tool', 'notice'].includes(String(message.role))
+      !['user', 'assistant', 'notice'].includes(String(message.role))
     )
       throw new Error('Invalid history message');
     const role = message.role;
-    if (role !== 'user' && role !== 'assistant' && role !== 'tool' && role !== 'notice')
+    if (role !== 'user' && role !== 'assistant' && role !== 'notice')
       throw new Error('Invalid history role');
-    return { id: message.id, text: message.text, role };
+    return {
+      id: message.id,
+      text: message.text,
+      role,
+    };
   });
   return {
     session: value.session,

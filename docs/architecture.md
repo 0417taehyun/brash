@@ -72,7 +72,7 @@ Selecting a diagram item sends only run, surface, component and item IDs. The ap
 
 ## CLI history
 
-History has its own serializable contracts and a read-only port. Adapters use the installed SDK and App Server list/read interfaces and keep discovered IDs and scoped opaque cursors. The renderer supplies Provider and session IDs, never file paths. Listing and reading never start a model turn or resume a conversation, and history never becomes fabricated app Runs.
+History has its own serializable contracts and a read-only port. Adapters use the installed SDK and App Server list/read interfaces and keep discovered IDs and scoped opaque cursors. The renderer supplies Provider and session IDs, never file paths. Listing and reading never start a model turn or resume a conversation, and history never becomes fabricated app Runs. The transcript shows only what the user and agent said: tool calls, tool results and reasoning are left out there and shown in Observability.
 
 Continuing a conversation saves an app binding to the owning Provider and native ID without a model call. On send, the owner resumes that ID with only the new prompt and app context. Cross-provider reviews never inherit the binding. After a restart, a saved binding may rediscover its source through up to 100 list pages; unknown IDs are rejected.
 
