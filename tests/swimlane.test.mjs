@@ -15,7 +15,16 @@ await build({
   format: 'esm',
   outfile: output,
 });
-const { historyLaneItems, liveLaneItems, layoutLanes } = await import(pathToFileURL(output).href);
+const {
+  historyLaneItems,
+  liveLaneItems,
+  layoutLanes,
+  clampRange,
+  zoomInto,
+  showRange,
+  contextRange,
+  tickStep,
+} = await import(pathToFileURL(output).href);
 test.after(() => rm(dir, { recursive: true, force: true }));
 
 const at = (second) => new Date(Date.UTC(2026, 11, 1, 10, 0, second)).toISOString();
@@ -166,3 +175,80 @@ test('Brash runs map spans to user, waiting, agent, tool and host lanes per Prov
   );
 });
 
+const root = { a: 0, b: 2_078_000 };
+const near = (actual, expected) =>
+  assert.ok(
+    Math.abs(actual.a - expected.a) < 1e-6 && Math.abs(actual.b - expected.b) < 1e-6,
+    JSON.stringify(actual),
+  );
+
+test('dragging a range zooms in as a new step, again and again, and never past the shortest range', () => {
+  let state = { steps: [], view: null };
+  state = zoomInto(state, { a: 1_357_000, b: 1_324_000 }, root, 10);
+  assert.deepEqual(
+    state,
+    { steps: [{ a: 1_324_000, b: 1_357_000 }], view: null },
+    'a backwards drag still zooms',
+  );
+  state = zoomInto(state, { a: 1_340_000, b: 1_346_000 }, root, 10);
+  assert.equal(state.steps.length, 2, 'zooming again nests inside the current step');
+  near(zoomInto(state, { a: 1_342_000, b: 1_342_002 }, root, 10).steps[2], {
+    a: 1_341_996,
+    b: 1_342_006,
+  });
+  assert.equal(
+    zoomInto(state, { a: 1_340_000, b: 1_346_000 }, root, 10),
+    state,
+    'covering the whole step is not a zoom',
+  );
+  const elsewhere = zoomInto(state, { a: 1_400_000, b: 1_420_000 }, root, 10);
+  assert.deepEqual(
+    elsewhere.steps,
+    [{ a: 1_400_000, b: 1_420_000 }],
+    'a range outside the trail starts from the step that contains it',
+  );
+});
+
+test('panning moves the view; a fitted step follows it and outer steps move only as far as needed', () => {
+  const fitted = {
+    steps: [
+      { a: 1_000_000, b: 1_100_000 },
+      { a: 1_090_000, b: 1_100_000 },
+    ],
+    view: null,
+  };
+  const moved = showRange(fitted, { a: 1_095_000, b: 1_105_000 }, root, 10);
+  assert.equal(moved.view, null, 'the view still fits its step');
+  near(moved.steps[1], { a: 1_095_000, b: 1_105_000 });
+  near(moved.steps[0], { a: 1_005_000, b: 1_105_000 });
+  const inside = { steps: [{ a: 1_000_000, b: 1_100_000 }], view: { a: 1_010_000, b: 1_020_000 } };
+  assert.deepEqual(
+    showRange(inside, { a: 1_050_000, b: 1_060_000 }, root, 10).steps,
+    inside.steps,
+    'a view inside its step leaves the trail alone',
+  );
+  near(showRange(inside, { a: 1_095_000, b: 1_105_000 }, root, 10).steps[0], {
+    a: 1_005_000,
+    b: 1_105_000,
+  });
+  near(showRange({ steps: [], view: null }, { a: 2_070_000, b: 2_090_000 }, root, 10).view, {
+    a: 2_058_000,
+    b: 2_078_000,
+  });
+  assert.equal(
+    showRange({ steps: [], view: { a: 0, b: 10 } }, root, root, 10).view,
+    null,
+    'showing everything is the fitted view',
+  );
+});
+
+test('the overview spans eight views around the view, and ticks use round steps at least 90px apart', () => {
+  near(contextRange({ a: 1_340_000, b: 1_346_000 }, root), { a: 1_319_000, b: 1_367_000 });
+  near(contextRange({ a: 0, b: 6_000 }, root), { a: 0, b: 48_000 });
+  assert.deepEqual(contextRange({ a: 0, b: 300_000 }, root), root);
+  near(clampRange({ a: -5, b: 5 }, { a: 0, b: 100 }, 20), { a: 0, b: 20 });
+  assert.equal(tickStep(6_000, 960, 'time'), 1_000);
+  assert.equal(tickStep(2_078_000, 960, 'time'), 300_000);
+  assert.equal(tickStep(40, 960, 'order'), 5);
+  assert.equal(tickStep(100 * 3_600_000, 960, 'time'), 36_000_000);
+});

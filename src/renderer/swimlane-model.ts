@@ -171,7 +171,8 @@ export function liveLaneItems(runs: readonly Run[], messages: readonly ChatEntry
   return items;
 }
 
-export function layoutLanes(items: readonly LaneItem[], limit = 2000, minWidth = 0.006) {
+/** The axis a range is drawn on, decided by the whole range; span is in axis units (ms or records). */
+export function axisFrame(items: readonly LaneItem[], limit = 2000) {
   const shown = items.slice(0, limit);
   const timed = items.every((item) => item.start !== null);
   const starts = shown.map((item) => item.start ?? 0);
@@ -180,6 +181,11 @@ export function layoutLanes(items: readonly LaneItem[], limit = 2000, minWidth =
     timed && shown.length ? Math.max(...shown.map((item) => item.end ?? item.start ?? 0)) : 0;
   // At least one second, so a burst of near-simultaneous events doesn't fill the axis with noise.
   const span = origin === null ? shown.length : Math.max(1000, last - origin);
+  return { axis: timed ? ('time' as const) : ('order' as const), origin, span, shown };
+}
+
+export function layoutLanes(items: readonly LaneItem[], limit = 2000, minWidth = 0.006) {
+  const { axis, origin, span, shown } = axisFrame(items, limit);
   const place = (item: LaneItem, index: number) => {
     if (origin === null || item.start === null) return { x0: index / span, x1: (index + 1) / span };
     const x0 = (item.start - origin) / span;
@@ -205,7 +211,7 @@ export function layoutLanes(items: readonly LaneItem[], limit = 2000, minWidth =
     lane.items.push({ item, x0, x1, row });
   }
   return {
-    axis: timed ? 'time' : 'order',
+    axis,
     origin,
     span,
     truncated: items.length - shown.length,
@@ -213,4 +219,93 @@ export function layoutLanes(items: readonly LaneItem[], limit = 2000, minWidth =
       (a, b) => rank[a.kind] - rank[b.kind] || a.key.localeCompare(b.key),
     ),
   } satisfies LaneLayout;
+}
+
+/** A range on the axis, in axis units: milliseconds from the origin, or record positions. */
+export type AxisRange = { a: number; b: number };
+/** Zoom steps the user took (the breadcrumb trail below the whole range) and the visible range; a null view fits the last step. */
+export type ZoomState = { steps: AxisRange[]; view: AxisRange | null };
+
+const same = (x: AxisRange, y: AxisRange) =>
+  Math.abs(x.a - y.a) <= 1e-9 * (1 + Math.abs(x.a)) &&
+  Math.abs(x.b - y.b) <= 1e-9 * (1 + Math.abs(x.b));
+
+/** Keep a range inside a limit, at least min long, moving it rather than cutting it. */
+export function clampRange(range: AxisRange, limit: AxisRange, min: number): AxisRange {
+  const length = Math.min(Math.max(min, range.b - range.a), limit.b - limit.a);
+  const a = Math.max(limit.a, Math.min(range.a, limit.b - length));
+  return { a, b: a + length };
+}
+
+/** Zoom into a drawn range as a new step, after dropping steps that do not contain it. */
+export function zoomInto(
+  state: ZoomState,
+  range: AxisRange,
+  root: AxisRange,
+  min: number,
+): ZoomState {
+  const drawn = { a: Math.min(range.a, range.b), b: Math.max(range.a, range.b) };
+  const steps = [...state.steps];
+  for (let last = steps.at(-1); last && (drawn.a < last.a || drawn.b > last.b); last = steps.at(-1))
+    steps.pop();
+  const bounds = steps.at(-1) ?? root;
+  const middle = (drawn.a + drawn.b) / 2;
+  const next = clampRange(
+    drawn.b - drawn.a < min ? { a: middle - min / 2, b: middle + min / 2 } : drawn,
+    bounds,
+    min,
+  );
+  // A range that covers the whole step is not a zoom; a too-short drag still zooms to the shortest range.
+  if (next.b - next.a >= (bounds.b - bounds.a) * 0.999) return state;
+  return { steps: [...steps, next], view: null };
+}
+
+/**
+ * Show a range (after a pan, a resize or a zoom inside the step). When the view fitted its step, the step follows it;
+ * otherwise the step moves only as far as needed to keep containing the view, and outer steps follow the same way.
+ */
+export function showRange(
+  state: ZoomState,
+  range: AxisRange,
+  root: AxisRange,
+  min: number,
+): ZoomState {
+  const view = clampRange(range, root, min);
+  if (!state.steps.length) return { steps: [], view: same(view, root) ? null : view };
+  const follow = (inner: AxisRange, outer: AxisRange, fits: boolean) => {
+    const length = outer.b - outer.a;
+    if (fits || inner.b - inner.a > length) return { ...inner };
+    if (inner.a < outer.a) return { a: inner.a, b: inner.a + length };
+    if (inner.b > outer.b) return { a: inner.b - length, b: inner.b };
+    return outer;
+  };
+  // Walk from the innermost step outwards: each step keeps containing the one inside it.
+  const steps: AxisRange[] = [];
+  let inner = view;
+  [...state.steps].reverse().forEach((outer, index) => {
+    inner = follow(inner, outer, index === 0 && state.view === null);
+    steps.unshift(inner);
+  });
+  return { steps, view: same(view, steps.at(-1) ?? root) ? null : view };
+}
+
+/** The overview shows eight times the visible range around it, so its window stays large enough to grab. */
+export function contextRange(view: AxisRange, root: AxisRange, factor = 8): AxisRange {
+  const length = (view.b - view.a) * factor;
+  if (length >= root.b - root.a) return root;
+  const middle = (view.a + view.b) / 2;
+  return clampRange({ a: middle - length / 2, b: middle + length / 2 }, root, 0);
+}
+
+const timeSteps = [
+  1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 15000, 30000, 60000, 120000, 300000,
+  600000, 900000, 1800000, 3600000,
+];
+const orderSteps = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000];
+/** The smallest round tick step that keeps ticks at least gap pixels apart. */
+export function tickStep(length: number, width: number, axis: 'time' | 'order', gap = 90) {
+  const units = (gap * length) / Math.max(1, width);
+  const steps = axis === 'time' ? timeSteps : orderSteps;
+  const largest = steps[steps.length - 1] ?? 1;
+  return steps.find((step) => step >= units) ?? Math.ceil(units / largest) * largest;
 }
