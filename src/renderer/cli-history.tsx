@@ -151,13 +151,15 @@ export function CliHistoryTranscript({
     },
     [bridge, session.provider, session.id],
   );
+  // Leaving the conversation makes a read still in flight ignore its result.
+  const invalidate = useCallback(() => {
+    generation.current++;
+    inFlight.current = false;
+  }, []);
   useEffect(() => {
     void load(null);
-    return () => {
-      generation.current++;
-      inFlight.current = false;
-    };
-  }, [load]);
+    return invalidate;
+  }, [load, invalidate]);
   return (
     <VStack gap={5} padding={6} style={{ minWidth: 0, overflowWrap: 'anywhere' }}>
       <VStack gap={2}>

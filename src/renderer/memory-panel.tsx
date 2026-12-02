@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { VStack, HStack } from '@astryxdesign/core/Stack';
 import { Text } from '@astryxdesign/core/Text';
 import { Heading } from '@astryxdesign/core/Heading';
@@ -66,6 +66,10 @@ function MemoryEditor({ session, bridge }: Props) {
   const [deleteArmed, setDeleteArmed] = useState(false);
   const [reload, setReload] = useState(0);
   const generation = useRef(0);
+  // A new generation makes late list, save and delete results for the previous session ignore themselves.
+  const invalidate = useCallback(() => {
+    generation.current++;
+  }, []);
   useEffect(() => {
     const request = ++generation.current;
     setEntries(null);
@@ -79,10 +83,8 @@ function MemoryEditor({ session, bridge }: Props) {
           setError(reason instanceof Error ? reason.message : String(reason));
       },
     );
-    return () => {
-      generation.current++;
-    };
-  }, [bridge, sessionId, reload]);
+    return invalidate;
+  }, [bridge, sessionId, reload, invalidate]);
   const busy = action !== 'idle';
   const kindNames = {
     note: t('메모', 'Note'),
