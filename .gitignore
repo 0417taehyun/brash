@@ -1,0 +1,15 @@
+node_modules/
+dist/
+.DS_Store
+.env
+.env.*
+!.env.example
+coverage/
+playwright-report/
+test-results/
+
+# Astryx theme editor pictures and history; `astryx experimental theme editor show` regenerates them.
+themes/*/preview*
+themes/*/sheet*
+themes/*/*.history.json
+themes/*/*.pictures.json
