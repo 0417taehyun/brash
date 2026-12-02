@@ -444,7 +444,7 @@ export default function DesktopApp() {
       (next) => {
         if (active && !receivedEvent) setState(next);
       },
-      (cause) => {
+      (cause: unknown) => {
         if (active) setError(errorText(cause));
       },
     );
@@ -777,8 +777,8 @@ export default function DesktopApp() {
               </Text>
               <Text type="supporting">
                 {t(
-                  '요약·발췌 문맥을 사용한 새 대화입니다. 원래 CLI 세션을 재개한 것이 아닙니다.',
-                  'This is a new conversation using reviewed context excerpts, not a resumed original CLI session.',
+                  '요약·발췌 문맥을 사용한 새 대화입니다. 원래 CLI 대화를 이어 간 것이 아닙니다.',
+                  'This is a new conversation using reviewed context excerpts, not the original CLI conversation continued.',
                 )}
               </Text>
               <Collapsible
@@ -1028,8 +1028,8 @@ export default function DesktopApp() {
                         <Text type="supporting">
                           {historySession.projectPath
                             ? t(
-                                '이전 CLI 프로젝트의 메모리를 열려면 앱에 연결하세요. 세션 연결만 준비하며 메시지는 보내지 않습니다.',
-                                'Connect this CLI project to open its memory. This prepares an app session without sending a message.',
+                                '이전 CLI 프로젝트의 메모리를 열려면 앱에 연결하세요. 대화 연결만 준비하며 메시지는 보내지 않습니다.',
+                                'Connect this CLI project to open its memory. This only links the conversation and sends no message.',
                               )
                             : t(
                                 '원본 기록에 프로젝트 경로가 없어 프로젝트 메모리를 열 수 없습니다. 전역 메모리는 계속 사용할 수 있습니다.',

@@ -331,7 +331,7 @@ export const runCodex: ProviderRunner = async (input) => {
     }
     try {
       const value: unknown = JSON.parse(line);
-      void handle(value).catch((error) =>
+      void handle(value).catch((error: unknown) =>
         fail(error instanceof Error ? error : new Error('Codex protocol error')),
       );
     } catch {
@@ -363,7 +363,8 @@ export const runCodex: ProviderRunner = async (input) => {
     stopTimer = setTimeout(() => {
       void closeGroup(child).then(
         () => finish('cancelled'),
-        (error) => fail(error instanceof Error ? error : new Error('Codex termination failed')),
+        (error: unknown) =>
+          fail(error instanceof Error ? error : new Error('Codex termination failed')),
       );
     }, 1200);
   };

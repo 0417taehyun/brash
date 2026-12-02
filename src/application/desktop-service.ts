@@ -633,7 +633,7 @@ export class DesktopService {
     this.pending.set(r.id, p);
     const timeout = setTimeout(() => {
       r.error = '실행 시간 제한(10분)에 도달했습니다.';
-      void this.cancel(r.id);
+      this.cancel(r.id);
     }, 600000);
     try {
       this.store.record(s.id, {

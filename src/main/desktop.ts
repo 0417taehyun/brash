@@ -296,7 +296,7 @@ app.on('before-quit', (event) => {
   closing = true;
   void (service?.close() ?? Promise.resolve()).then(
     () => app.quit(),
-    (error) => {
+    (error: unknown) => {
       dialog.showErrorBox('Brash 종료 오류', String(error));
       app.exit(1);
     },
@@ -312,7 +312,7 @@ app.on('second-instance', () => {
 });
 if (!primaryInstance) app.quit();
 else
-  void boot().catch((error) => {
+  void boot().catch((error: unknown) => {
     dialog.showErrorBox('Brash 시작 실패', error instanceof Error ? error.message : String(error));
     app.exit(1);
   });

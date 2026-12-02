@@ -73,8 +73,8 @@ export function HandoffDialog({
       <VStack gap={4}>
         <Text>
           {t(
-            `${targetProvider === 'claude' ? 'Claude Code' : 'Codex'}의 새 대화로 문맥을 전달합니다. 원래 대화는 그대로 유지되며, 원본 세션 재개가 아닙니다.`,
-            `Transfer context to a new ${targetProvider === 'claude' ? 'Claude Code' : 'Codex'} conversation. The original remains unchanged. This is not native session resume.`,
+            `${targetProvider === 'claude' ? 'Claude Code' : 'Codex'}의 새 대화로 문맥을 전달합니다. 원래 대화는 그대로 유지되며, 원래 대화를 이어 가는 것이 아닙니다.`,
+            `Transfer context to a new ${targetProvider === 'claude' ? 'Claude Code' : 'Codex'} conversation. The original remains unchanged. This does not continue the original conversation.`,
           )}
         </Text>
         <Text type="supporting">
