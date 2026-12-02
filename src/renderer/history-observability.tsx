@@ -7,8 +7,17 @@ import { Button } from '@astryxdesign/core/Button';
 import { Selector } from '@astryxdesign/core/Selector';
 import type { HistoryEvidence } from '../contracts/history-evidence.js';
 import { historyLaneItems } from './swimlane-model.js';
-import type { LaneItem, LaneKind, LaneStatus } from './swimlane-model.js';
+import type { LaneItem, LaneKind } from './swimlane-model.js';
 import { Swimlane } from './swimlane.js';
+import {
+  brokenEndNote,
+  currentItem,
+  laneStatusLabel,
+  laneTitle as titleFor,
+  providerName,
+  requestLabel,
+  textSearch,
+} from './swimlane-labels.js';
 export function HistoryObservability({
   evidence,
   locale,
@@ -30,30 +39,16 @@ export function HistoryObservability({
   const active = scope === 'latest' ? (scopes[0]?.id ?? 'all') : scope;
   const scoped = active === 'all' ? items : items.filter((item) => item.scope === active);
   const nativeIds = new Map(evidence.events.map((event) => [event.id, event.nativeId]));
-  const search = query.trim().normalize('NFKC').toLocaleLowerCase(locale);
+  const found = textSearch(query, locale);
   const matches = (item: LaneItem) =>
     (!failed || item.status === 'failed') &&
-    (!search ||
-      `${item.label} ${item.detail} ${item.id} ${nativeIds.get(item.id) ?? ''} ${item.lane}`
-        .normalize('NFKC')
-        .toLocaleLowerCase(locale)
-        .includes(search));
-  const current =
-    scoped.find((item) => item.id === selected && matches(item)) ?? scoped.find(matches);
+    found(item.label, item.detail, item.id, nativeIds.get(item.id) ?? '', item.lane);
+  const current = currentItem(scoped, selected, matches);
   const event = evidence.events.find((item) => item.id === current?.id);
-  const status = (value: LaneStatus) =>
-    ({
-      requested: t('요청됨 · 결과 없음', 'Requested · no result'),
-      completed: t('완료', 'Completed'),
-      failed: t('실패', 'Failed'),
-      cancelled: t('중단 확인', 'Cancelled'),
-      running: t('진행 중', 'Running'),
-      waiting: t('응답 대기', 'Waiting'),
-      unknown: t('알 수 없음', 'Unknown'),
-    })[value];
+  const status = laneStatusLabel(t);
   const label = (item: LaneItem) =>
     item.kind === 'user'
-      ? item.detail.split('\n')[0]?.slice(0, 40) || t('사용자 요청', 'User request')
+      ? requestLabel(t, item)
       : item.derived
         ? t('응답 구간', 'Response span')
         : item.label === 'Tool result'
@@ -61,16 +56,9 @@ export function HistoryObservability({
           : item.kind === 'skill' && item.detail
             ? `/${item.detail}`
             : item.label;
-  const who = provider === 'claude' ? 'Claude' : provider === 'codex' ? 'Codex' : t('앱', 'App');
+  const who = providerName(provider, t('앱', 'App'));
   const laneTitle = ({ kind }: { kind: LaneKind }) =>
-    ({
-      user: t('사용자 · 요청', 'User · requests'),
-      wait: t('승인·응답 대기', 'Approvals & answers'),
-      agent: `${who} · ${t('응답 구간', 'Responses')}`,
-      skill: `${who} · ${t('스킬', 'Skills')}`,
-      tool: `${who} · ${t('도구', 'Tools')}`,
-      host: t('호스트', 'Host'),
-    })[kind];
+    titleFor(t, who, `${who} · ${t('응답 구간', 'Responses')}`, kind);
   const stamp = (value: number | null) =>
     value === null ? t('기록되지 않음', 'Not recorded') : new Date(value).toLocaleString(locale);
   const at = (value: string | null) =>
@@ -138,14 +126,7 @@ export function HistoryObservability({
             >
               <Heading level={3}>{label(current)}</Heading>
               <Text>{status(current.status)}</Text>
-              {current.endBeforeStart && (
-                <Text>
-                  {t(
-                    '종료 시각이 시작보다 이릅니다. 원본 기록의 오류로 보고 길이를 그리지 않았습니다.',
-                    'The end is recorded before the start. It is treated as a broken record, so no length is drawn.',
-                  )}
-                </Text>
-              )}
+              {current.endBeforeStart && <Text>{brokenEndNote(t)}</Text>}
               {current.derived ? (
                 <>
                   <Text type="supporting">

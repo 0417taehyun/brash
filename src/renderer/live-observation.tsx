@@ -12,6 +12,15 @@ import type { ObservedSpan } from './live-observation-model.js';
 import { liveLaneItems } from './swimlane-model.js';
 import type { LaneItem, LaneKind } from './swimlane-model.js';
 import { Swimlane } from './swimlane.js';
+import {
+  brokenEndNote,
+  currentItem,
+  laneStatusLabel,
+  laneTitle as titleFor,
+  providerName,
+  requestLabel,
+  textSearch,
+} from './swimlane-labels.js';
 
 const border = 'var(--color-border)';
 const activeStatuses = ['running', 'waiting', 'stopping'];
@@ -24,18 +33,8 @@ export function LiveObservation({ session, bridge }: { session: Session; bridge:
   const [selected, setSelected] = useState('');
   const [scope, setScope] = useState('latest');
   const [actionError, setActionError] = useState({ runId: '', message: '' });
-  const search = query.trim().normalize('NFKC').toLocaleLowerCase(locale);
-  const statusLabel = (status: string) =>
-    ({
-      completed: t('완료', 'Completed'),
-      failed: t('실패', 'Failed'),
-      cancelled: t('중단 확인', 'Cancelled'),
-      running: t('진행 중', 'Running'),
-      waiting: t('응답 대기', 'Waiting'),
-      requested: t('요청됨 · 결과 없음', 'Requested · no result'),
-      stopping: t('중단 확인 중', 'Stopping'),
-      unknown: t('알 수 없음', 'Unknown'),
-    })[status] ?? status;
+  const found = textSearch(query, locale);
+  const statusLabel = laneStatusLabel(t);
   const kindLabel = (kind: string) =>
     ({
       run: t('실행', 'Run'),
@@ -101,35 +100,24 @@ export function LiveObservation({ session, bridge }: { session: Session; bridge:
   };
   const matches = (item: LaneItem) =>
     (!attention || item.status === 'failed' || item.status === 'waiting') &&
-    (!search ||
-      [item.label, item.detail, item.id, item.lane, titleOf(item.scope)]
-        .join(' ')
-        .normalize('NFKC')
-        .toLocaleLowerCase(locale)
-        .includes(search));
-  const current =
-    scoped.find((item) => item.id === selected && matches(item)) ?? scoped.find(matches);
+    found(item.label, item.detail, item.id, item.lane, titleOf(item.scope));
+  const current = currentItem(scoped, selected, matches);
   const selectedRun = session.runs.find((run) => run.id === (current?.scope ?? activeRun));
-  const group = selectedRun ? { run: selectedRun } : undefined;
   const selection = current ? spans.get(current.id) : undefined;
   const itemLabel = (item: LaneItem) => {
     const span = spans.get(item.id);
     if (span) return eventLabel(span);
-    return item.kind === 'user'
-      ? item.detail.split('\n')[0]?.slice(0, 40) || t('사용자 요청', 'User request')
-      : t('실행', 'Run');
+    return item.kind === 'user' ? requestLabel(t, item) : t('실행', 'Run');
   };
   const laneTitle = ({ key, kind }: { key: string; kind: LaneKind }) => {
     const [, id = '', role = ''] = key.split(':');
-    const who = id === 'claude' ? 'Claude' : id === 'codex' ? 'Codex' : id;
-    return {
-      user: t('사용자 · 요청', 'User · requests'),
-      wait: t('승인·응답 대기', 'Approvals & answers'),
-      agent: `${who} · ${role === 'review' ? t('리뷰', 'Review') : t('구현', 'Implement')}`,
-      skill: `${who} · ${t('스킬', 'Skills')}`,
-      tool: `${who} · ${t('도구', 'Tools')}`,
-      host: t('호스트', 'Host'),
-    }[kind];
+    const who = providerName(id, id);
+    return titleFor(
+      t,
+      who,
+      `${who} · ${role === 'review' ? t('리뷰', 'Review') : t('구현', 'Implement')}`,
+      kind,
+    );
   };
   const act = async (runId: string, action: () => Promise<void>) => {
     setActionError({ runId: '', message: '' });
@@ -252,11 +240,11 @@ export function LiveObservation({ session, bridge }: { session: Session; bridge:
               statusLabel={statusLabel}
             />
           )}
-          {group?.run.observationsDropped ? (
+          {selectedRun?.observationsDropped ? (
             <Text>
               {t(
-                `저장 한도에 따라 이벤트 ${group.run.observationsDropped}개가 생략되었습니다. 시작·종료 중 일부가 없으면 소요 시간은 알 수 없습니다.`,
-                `${group.run.observationsDropped} events were omitted at the storage limit. Missing endpoints mean unknown duration.`,
+                `저장 한도에 따라 이벤트 ${selectedRun.observationsDropped}개가 생략되었습니다. 시작·종료 중 일부가 없으면 소요 시간은 알 수 없습니다.`,
+                `${selectedRun.observationsDropped} events were omitted at the storage limit. Missing endpoints mean unknown duration.`,
               )}
             </Text>
           ) : null}
@@ -278,16 +266,9 @@ export function LiveObservation({ session, bridge }: { session: Session; bridge:
           }}
         >
           <Heading level={3}>{t('선택한 관측', 'Selected observation')}</Heading>
-          {current?.endBeforeStart && (
-            <Text>
-              {t(
-                '종료 시각이 시작보다 이릅니다. 원본 기록의 오류로 보고 길이를 그리지 않았습니다.',
-                'The end is recorded before the start. It is treated as a broken record, so no length is drawn.',
-              )}
-            </Text>
-          )}
+          {current?.endBeforeStart && <Text>{brokenEndNote(t)}</Text>}
           {!selection && current?.kind === 'user' && <Text>{current.detail}</Text>}
-          {group && group.run.observations === undefined ? (
+          {selectedRun && selectedRun.observations === undefined ? (
             <Text>
               {t(
                 '이전 실행에는 구조화 이벤트가 없습니다. 도구 이름만으로 호출 관계나 시간을 만들지 않습니다.',
@@ -354,47 +335,47 @@ export function LiveObservation({ session, bridge }: { session: Session; bridge:
               )}
             </>
           )}
-          {group?.run.usage && (
+          {selectedRun?.usage && (
             <VStack gap={1}>
               <Text weight="semibold">{t('에이전트 사용량 스냅샷', 'Agent usage snapshot')}</Text>
               <Text type="supporting">
-                {group.run.usageScope === 'session'
+                {selectedRun.usageScope === 'session'
                   ? t(
                       '대화 누적값 · 이 실행에 합산하지 않음',
                       'Conversation cumulative · not this run total',
                     )
-                  : group.run.usageScope === 'turn'
+                  : selectedRun.usageScope === 'turn'
                     ? t('현재 요청의 합계', 'Current request total')
                     : t('범위 알 수 없음', 'Scope unknown')}
               </Text>
-              {Object.entries(group.run.usage).map(([name, value]) => (
+              {Object.entries(selectedRun.usage).map(([name, value]) => (
                 <Text key={name} type="supporting">
                   {name}: {value.toLocaleString(locale)}
                 </Text>
               ))}
             </VStack>
           )}
-          {group?.run.error && <Text>{group.run.error}</Text>}
-          {group?.run.targetVersion && (
+          {selectedRun?.error && <Text>{selectedRun.error}</Text>}
+          {selectedRun?.targetVersion && (
             <Text type="supporting">
-              {t('검토 대상 버전', 'Review target version')}: {group.run.targetVersion}
+              {t('검토 대상 버전', 'Review target version')}: {selectedRun.targetVersion}
             </Text>
           )}
-          {group?.run.interaction?.kind === 'question' && (
+          {selectedRun?.interaction?.kind === 'question' && (
             <Text>
               {t('질문에 답하려면 대화 탭을 여세요.', 'Open Chat to answer the pending questions.')}
             </Text>
           )}
-          {group?.run.interaction?.kind === 'approval' && (
+          {selectedRun?.interaction?.kind === 'approval' && (
             <VStack gap={3}>
-              <Heading level={3}>{group.run.interaction.title}</Heading>
-              <Text>{group.run.interaction.detail}</Text>
+              <Heading level={3}>{selectedRun.interaction.title}</Heading>
+              <Text>{selectedRun.interaction.detail}</Text>
               <Button
                 label={t('이 요청 허용', 'Allow this request')}
                 clickAction={() =>
-                  act(group.run.id, () =>
-                    bridge.respond(group.run.id, {
-                      requestId: group.run.interaction?.id ?? '',
+                  act(selectedRun.id, () =>
+                    bridge.respond(selectedRun.id, {
+                      requestId: selectedRun.interaction?.id ?? '',
                       decision: 'allow',
                     }),
                   )
@@ -403,9 +384,9 @@ export function LiveObservation({ session, bridge }: { session: Session; bridge:
               <Button
                 label={t('거절', 'Deny')}
                 clickAction={() =>
-                  act(group.run.id, () =>
-                    bridge.respond(group.run.id, {
-                      requestId: group.run.interaction?.id ?? '',
+                  act(selectedRun.id, () =>
+                    bridge.respond(selectedRun.id, {
+                      requestId: selectedRun.interaction?.id ?? '',
                       decision: 'deny',
                     }),
                   )
@@ -413,13 +394,13 @@ export function LiveObservation({ session, bridge }: { session: Session; bridge:
               />
             </VStack>
           )}
-          {group && activeStatuses.includes(group.run.status) && (
+          {selectedRun && activeStatuses.includes(selectedRun.status) && (
             <Button
               label={t('실행 중단 요청', 'Request stop')}
-              clickAction={() => act(group.run.id, () => bridge.cancel(group.run.id))}
+              clickAction={() => act(selectedRun.id, () => bridge.cancel(selectedRun.id))}
             />
           )}
-          {actionError.message && actionError.runId === group?.run.id && (
+          {actionError.message && actionError.runId === selectedRun?.id && (
             <Text role="alert">{actionError.message}</Text>
           )}
         </VStack>
