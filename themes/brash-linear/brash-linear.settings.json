@@ -1,0 +1,58 @@
+{
+  "name": "brash-linear",
+  "like": "neutral",
+  "mode": "both",
+  "settings": [
+    {
+      "thing": "spacing",
+      "value": "compact",
+      "source": "dial"
+    },
+    {
+      "thing": "text-size",
+      "value": "small",
+      "source": "dial"
+    },
+    {
+      "thing": "corners",
+      "value": "small",
+      "source": "dial"
+    },
+    {
+      "thing": "font",
+      "value": "system",
+      "source": "dial"
+    },
+    {
+      "thing": "headings",
+      "value": "semibold",
+      "source": "dial",
+      "axis": "weight"
+    },
+    {
+      "thing": "headings",
+      "value": "tight",
+      "source": "dial",
+      "axis": "tracking"
+    },
+    {
+      "thing": "accent",
+      "value": "#5e6ad2",
+      "source": "dial"
+    },
+    {
+      "thing": "neutral",
+      "value": "#6b7280",
+      "source": "dial"
+    },
+    {
+      "thing": "background-color",
+      "value": "#959de1",
+      "source": "property",
+      "on": "progress-bar-fill",
+      "mode": "dark"
+    }
+  ],
+  "lifted": [],
+  "palette": "bb983ebf03001fef817a59e331074d3b826cb855dbd0fcfa5f3e2d6e4ab0ff3c"
+}
