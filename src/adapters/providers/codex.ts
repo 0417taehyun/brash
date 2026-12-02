@@ -1,0 +1,456 @@
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { createInterface } from 'node:readline';
+import { randomUUID } from 'node:crypto';
+import type { ProviderRunner } from '../../application/provider.js';
+import { isRecord } from '../../contracts/desktop.js';
+import { record, string, questions, usage, attachmentPrompt } from './protocol.js';
+import { spawnGroup, closeGroup } from './process.js';
+import { snapshotPrompt } from './snapshot.js';
+const execute = promisify(execFile);
+
+function fileChangeDetail(value: unknown): string | null {
+  if (!Array.isArray(value) || value.length === 0 || value.length > 50) return null;
+  const targets: string[] = [];
+  const diffs: string[] = [];
+  let remaining = 12000;
+  let omitted = false;
+  for (const entry of value) {
+    if (
+      !isRecord(entry) ||
+      typeof entry.path !== 'string' ||
+      !entry.path.trim() ||
+      entry.path.length > 1000 ||
+      typeof entry.diff !== 'string' ||
+      !isRecord(entry.kind)
+    )
+      return null;
+    const kind = entry.kind.type;
+    if (kind !== 'add' && kind !== 'delete' && kind !== 'update') return null;
+    const destination = entry.kind.move_path;
+    if (
+      destination !== undefined &&
+      destination !== null &&
+      (typeof destination !== 'string' || !destination.trim() || destination.length > 1000)
+    )
+      return null;
+    targets.push(
+      `[${kind}] ${entry.path}${typeof destination === 'string' ? ` → ${destination}` : ''}`,
+    );
+    const preview = `${entry.path}\n${entry.diff}\n`;
+    if (remaining > 0) diffs.push(preview.slice(0, remaining));
+    if (preview.length > remaining) omitted = true;
+    remaining = Math.max(0, remaining - preview.length);
+  }
+  const paths = targets.join('\n');
+  if (paths.length > 12000) return null;
+  return `변경 대상:\n${paths}\n\n변경 내용:\n${diffs.join('\n')}${omitted ? '\n[변경 내용 미리보기 일부 생략 · 최대 12,000자]' : ''}`;
+}
+
+export async function codexArguments(executable: string, cwd: string): Promise<string[]> {
+  const { stdout } = await execute(executable, ['mcp', 'list', '--json'], {
+    cwd,
+    timeout: 10000,
+    maxBuffer: 4 * 1024 * 1024,
+  });
+  const servers: unknown = JSON.parse(stdout);
+  if (!Array.isArray(servers)) throw new Error('Cannot establish Codex MCP isolation');
+  const args = [
+    'app-server',
+    '--stdio',
+    '-c',
+    'features.apps=false',
+    '-c',
+    'features.plugins=false',
+    '-c',
+    'features.hooks=false',
+    '-c',
+    'features.multi_agent=false',
+    '-c',
+    'features.web_search_request=false',
+  ];
+  for (const item of servers) {
+    const name = string(record(item, 'MCP registration').name, 'MCP name');
+    if (!/^[a-zA-Z0-9_-]+$/.test(name))
+      throw new Error('Unsupported MCP registration name; cannot disable safely');
+    args.push('-c', `mcp_servers.${name}={command="/usr/bin/false",enabled=false}`);
+  }
+  return args;
+}
+export const runCodex: ProviderRunner = async (input) => {
+  if (
+    input.resumeSessionId !== undefined &&
+    !/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(input.resumeSessionId)
+  )
+    throw new Error('Invalid native session identity');
+  if (input.signal.aborted) return { status: 'cancelled', text: '' };
+  const reviewContext =
+    input.readOnly && !input.explanationOnly ? await snapshotPrompt(input.cwd) : '';
+  const args = await codexArguments(input.executable, input.cwd);
+  if (input.signal.aborted) return { status: 'cancelled', text: '' };
+  const child = spawnGroup(input.executable, args, { cwd: input.cwd, env: process.env });
+  child.stderr.resume();
+  const lines = createInterface({ input: child.stdout });
+  let sequence = 0;
+  let threadId = '';
+  let turnId = '';
+  let text = '';
+  let terminal = false;
+  let acceptingTurn = false;
+  const pending = new Map<
+    number,
+    {
+      resolve: (value: unknown) => void;
+      reject: (error: Error) => void;
+      timer: ReturnType<typeof setTimeout>;
+    }
+  >();
+  const messages = new Map<string, string>();
+  const fileChanges = new Map<string, string>();
+  let finish: (value: 'completed' | 'cancelled') => void = () => undefined;
+  let fail: (error: Error) => void = () => undefined;
+  const completion = new Promise<'completed' | 'cancelled'>((resolve, reject) => {
+    finish = resolve;
+    fail = reject;
+  });
+  void completion.catch(() => undefined);
+  const send = (message: unknown) => {
+    if (child.stdin.destroyed) throw new Error('Codex connection closed');
+    child.stdin.write(`${JSON.stringify(message)}\n`);
+  };
+  const call = (method: string, params: unknown): Promise<unknown> =>
+    new Promise((resolve, reject) => {
+      const id = ++sequence;
+      const timer = setTimeout(() => {
+        pending.delete(id);
+        reject(new Error(`Codex request timed out: ${method}`));
+      }, 20000);
+      pending.set(id, { resolve, reject, timer });
+      try {
+        send({ id, method, params });
+      } catch (error) {
+        clearTimeout(timer);
+        pending.delete(id);
+        reject(error instanceof Error ? error : new Error('Codex send failed'));
+      }
+    });
+  const updateText = () => {
+    text = [...messages.values()].join('\n\n');
+    input.onEvent({ type: 'replaceText', text });
+  };
+  const handle = async (value: unknown) => {
+    const message = record(value, 'message');
+    if (typeof message.method !== 'string') {
+      if (typeof message.id !== 'number') throw new Error('Codex response has invalid id');
+      const request = pending.get(message.id);
+      if (!request) return;
+      clearTimeout(request.timer);
+      pending.delete(message.id);
+      if (message.error !== undefined)
+        request.reject(
+          new Error(`Codex: ${string(record(message.error, 'error').message, 'error message')}`),
+        );
+      else request.resolve(message.result);
+      return;
+    }
+    const method = message.method;
+    const params = isRecord(message.params) ? message.params : {};
+    if (message.id !== undefined) {
+      if (typeof message.id !== 'number' && typeof message.id !== 'string')
+        throw new Error('Invalid server request id');
+      const id = randomUUID();
+      if (method === 'item/tool/requestUserInput') {
+        const parsed = questions(params.questions, 'codex');
+        const answer = await input.interact({
+          id,
+          kind: 'question',
+          title: 'Codex 질문',
+          questions: parsed,
+        });
+        if (input.signal.aborted) return;
+        send({
+          id: message.id,
+          result: {
+            answers: Object.fromEntries(
+              parsed.map((question) => [
+                question.id,
+                { answers: answer.answers?.[question.id] ?? [] },
+              ]),
+            ),
+          },
+        });
+      } else if (
+        method === 'item/commandExecution/requestApproval' ||
+        method === 'item/fileChange/requestApproval'
+      ) {
+        let allowed = false;
+        if (!input.readOnly) {
+          const fileDetail =
+            typeof params.itemId === 'string' ? fileChanges.get(params.itemId) : undefined;
+          if (method === 'item/fileChange/requestApproval' && !fileDetail) {
+            send({ id: message.id, result: { decision: 'decline' } });
+            throw new Error(
+              '파일 변경 내용을 확인할 수 없어 요청을 거절했습니다. 대상 파일과 차이를 수신한 뒤 다시 요청해야 합니다.',
+            );
+          }
+          const answer = await input.interact({
+            id,
+            kind: 'approval',
+            title: method.includes('commandExecution')
+              ? 'Codex 명령 실행 요청'
+              : 'Codex 파일 변경 요청',
+            detail:
+              method === 'item/fileChange/requestApproval'
+                ? (fileDetail ?? '')
+                : typeof params.command === 'string'
+                  ? params.command
+                  : typeof params.reason === 'string'
+                    ? params.reason
+                    : '명령 내용을 받지 못했습니다',
+          });
+          allowed = answer.decision === 'allow';
+        }
+        if (input.signal.aborted) return;
+        send({ id: message.id, result: { decision: allowed ? 'accept' : 'decline' } });
+      } else {
+        send({
+          id: message.id,
+          error: {
+            code: -32601,
+            message: 'This request is not supported by Brash; no permission granted.',
+          },
+        });
+        throw new Error(`Unsupported Codex interaction: ${method}`);
+      }
+      return;
+    }
+    if (!acceptingTurn) return;
+    if (typeof params.threadId === 'string' && threadId && params.threadId !== threadId) return;
+    if (typeof params.turnId === 'string' && turnId && params.turnId !== turnId) return;
+    if (method === 'item/agentMessage/delta') {
+      const id = string(params.itemId, 'itemId');
+      messages.set(id, (messages.get(id) ?? '') + string(params.delta, 'delta'));
+      updateText();
+    } else if (
+      method === 'item/completed' ||
+      method === 'item/started' ||
+      method === 'item/updated'
+    ) {
+      const item = record(params.item, 'item');
+      if (
+        (method === 'item/started' || method === 'item/completed') &&
+        typeof item.id === 'string' &&
+        typeof item.type === 'string' &&
+        item.type !== 'reasoning' &&
+        item.type !== 'userMessage'
+      ) {
+        const nativeTurn = typeof params.turnId === 'string' ? params.turnId : turnId;
+        input.onEvent({
+          type: 'observation',
+          nativeId: `item:${item.id}`,
+          ...(nativeTurn ? { parentNativeId: `turn:${nativeTurn}` } : {}),
+          kind:
+            item.type === 'agentMessage' || item.type === 'contextCompaction' ? 'message' : 'tool',
+          phase:
+            method === 'item/started'
+              ? 'started'
+              : item.status === 'failed' ||
+                  (typeof item.exitCode === 'number' && item.exitCode !== 0)
+                ? 'failed'
+                : item.status === 'declined'
+                  ? 'cancelled'
+                  : 'completed',
+          label: item.type,
+          source: 'codex-app-server',
+          nativeAt: null,
+        });
+      }
+      if (item.type === 'fileChange') {
+        const itemId = string(item.id, 'file change item id');
+        const detail = method === 'item/completed' ? null : fileChangeDetail(item.changes);
+        if (detail) fileChanges.set(itemId, detail);
+        else fileChanges.delete(itemId);
+      }
+      if (item.type === 'agentMessage' && method === 'item/completed') {
+        messages.set(string(item.id, 'item id'), string(item.text, 'assistant text'));
+        updateText();
+      } else if (
+        method === 'item/started' &&
+        typeof item.type === 'string' &&
+        item.type !== 'reasoning' &&
+        item.type !== 'userMessage' &&
+        item.type !== 'agentMessage'
+      )
+        input.onEvent({ type: 'tool', label: `Codex · ${item.type}` });
+    } else if (method === 'thread/tokenUsage/updated') {
+      const tokenUsage = record(params.tokenUsage, 'usage');
+      const numbers = usage(tokenUsage.total, [
+        'inputTokens',
+        'outputTokens',
+        'totalTokens',
+        'cachedInputTokens',
+        'cacheWriteInputTokens',
+        'reasoningOutputTokens',
+      ]);
+      if (Object.keys(numbers).length)
+        input.onEvent({ type: 'usage', usage: numbers, scope: 'session' });
+    } else if (method === 'turn/completed') {
+      const turn = record(params.turn, 'turn');
+      terminal = true;
+      const nativeId = typeof turn.id === 'string' ? turn.id : turnId;
+      if (nativeId)
+        input.onEvent({
+          type: 'observation',
+          nativeId: `turn:${nativeId}`,
+          kind: 'run',
+          phase:
+            turn.status === 'completed'
+              ? 'completed'
+              : turn.status === 'interrupted'
+                ? 'cancelled'
+                : 'failed',
+          label: 'Native turn result',
+          source: 'codex-app-server',
+          nativeAt: null,
+        });
+      if (turn.status === 'completed') finish(input.signal.aborted ? 'cancelled' : 'completed');
+      else if (turn.status === 'interrupted') finish('cancelled');
+      else {
+        const error =
+          isRecord(turn.error) && typeof turn.error.message === 'string'
+            ? turn.error.message
+            : 'Codex turn failed';
+        fail(new Error(error));
+      }
+    }
+  };
+  lines.on('line', (line) => {
+    if (line.length > 8 * 1024 * 1024) {
+      fail(new Error('Codex response exceeded size limit'));
+      return;
+    }
+    try {
+      const value: unknown = JSON.parse(line);
+      void handle(value).catch((error) =>
+        fail(error instanceof Error ? error : new Error('Codex protocol error')),
+      );
+    } catch {
+      fail(new Error('Codex returned invalid JSON'));
+    }
+  });
+  child.stdin.on('error', (error) => fail(error));
+  child.once('error', (error) => {
+    for (const item of pending.values()) item.reject(error);
+    fail(error);
+  });
+  child.once('exit', (code) => {
+    const error = new Error(`Codex exited before completion (${code ?? 'signal'})`);
+    for (const item of pending.values()) item.reject(error);
+    if (!terminal) {
+      if (input.signal.aborted) finish('cancelled');
+      else fail(error);
+    }
+  });
+  let stopTimer: ReturnType<typeof setTimeout> | undefined;
+  const abort = () => {
+    if (threadId && turnId)
+      void call('turn/interrupt', { threadId, turnId }).catch(() => {
+        input.onEvent({
+          type: 'tool',
+          label: 'Codex interrupt unavailable; terminating process group',
+        });
+      });
+    stopTimer = setTimeout(() => {
+      void closeGroup(child).then(
+        () => finish('cancelled'),
+        (error) => fail(error instanceof Error ? error : new Error('Codex termination failed')),
+      );
+    }, 1200);
+  };
+  input.signal.addEventListener('abort', abort, { once: true });
+  const timeout = setTimeout(() => fail(new Error('Codex run timed out after 10 minutes')), 600000);
+  try {
+    await call('initialize', {
+      clientInfo: { name: 'brash', version: '0.0.0' },
+      capabilities: { experimentalApi: true },
+    });
+    send({ method: 'initialized' });
+    const method = input.resumeSessionId ? 'thread/resume' : 'thread/start';
+    const started = record(
+      await call(method, {
+        cwd: input.cwd,
+        ...(input.model ? { model: input.model } : {}),
+        sandbox: input.readOnly ? 'read-only' : 'workspace-write',
+        approvalPolicy: input.readOnly ? 'never' : 'untrusted',
+        ...(input.resumeSessionId
+          ? { threadId: input.resumeSessionId }
+          : { ephemeral: true, ...(input.readOnly ? { environments: [] } : {}) }),
+        developerInstructions: input.explanationOnly
+          ? 'Explain or compare only, using the supplied conversation and selected diagram action. You have no execution environment. Do not use tools, read or modify files, run commands, access network, or request elevated access.'
+          : input.readOnly
+            ? 'Review only. Never modify files, run shell commands, use network, or ask for elevated access. Read the supplied snapshot and report findings.'
+            : 'Work only inside the current project. Ask the host before consequential tool execution. Keep HTML demos self-contained. Do not install dependencies or access network unless explicitly requested by the user.',
+        config: { web_search: 'disabled' },
+      }),
+      method,
+    );
+    threadId = string(record(started.thread, 'thread').id, 'thread id');
+    if (input.resumeSessionId && threadId !== input.resumeSessionId)
+      throw new Error('Native session identity mismatch');
+    const content: unknown[] = [
+      { type: 'text', text: attachmentPrompt(input.prompt, input.attachments) + reviewContext },
+    ];
+    if (input.selectedSkill) {
+      if (!input.selectedSkill.path || !input.selectedSkill.path.startsWith('/'))
+        throw new Error('Selected Codex skill has no validated absolute path');
+      content.push({
+        type: 'skill',
+        name: input.selectedSkill.name,
+        path: input.selectedSkill.path,
+      });
+    }
+    for (const attachment of input.attachments)
+      if (
+        attachment.kind === 'image' &&
+        ['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(attachment.mime)
+      )
+        content.push({ type: 'localImage', path: attachment.path });
+    if (input.signal.aborted) return { status: 'cancelled', text };
+    acceptingTurn = true;
+    const turn = record(
+      await call('turn/start', {
+        threadId,
+        ...(input.model ? { model: input.model } : {}),
+        ...(input.effort ? { effort: input.effort } : {}),
+        input: content,
+        ...(input.readOnly ? { environments: [] } : {}),
+      }),
+      'turn/start',
+    );
+    turnId = string(record(turn.turn, 'turn').id, 'turn id');
+    if (!terminal)
+      input.onEvent({
+        type: 'observation',
+        nativeId: `turn:${turnId}`,
+        kind: 'run',
+        phase: 'requested',
+        label: 'Native turn accepted',
+        source: 'codex-app-server',
+        nativeAt: null,
+      });
+    if (input.signal.aborted) abort();
+    const status = await completion;
+    return { status, text };
+  } finally {
+    clearTimeout(timeout);
+    if (stopTimer) clearTimeout(stopTimer);
+    input.signal.removeEventListener('abort', abort);
+    lines.close();
+    for (const item of pending.values()) {
+      clearTimeout(item.timer);
+      item.reject(new Error('Codex connection closed'));
+    }
+    pending.clear();
+    await closeGroup(child);
+  }
+};
