@@ -81,12 +81,38 @@ export function SettingsPanel() {
 }
 
 export type ColorMode = 'light' | 'dark' | 'system';
+const colorModeKey = 'brash.ui.colorMode';
+function savedColorMode(): ColorMode {
+  try {
+    const value = window.localStorage.getItem(colorModeKey);
+    return value === 'light' || value === 'dark' ? value : 'system';
+  } catch {
+    return 'system';
+  }
+}
+/** The chosen light/dark mode, kept across restarts like the language preference. */
+export function useColorMode() {
+  const [colorMode, setColorMode] = useState(savedColorMode);
+  const [saveFailed, setSaveFailed] = useState(false);
+  const choose = (mode: ColorMode) => {
+    setColorMode(mode);
+    try {
+      window.localStorage.setItem(colorModeKey, mode);
+      setSaveFailed(false);
+    } catch {
+      setSaveFailed(true);
+    }
+  };
+  return { colorMode, setColorMode: choose, saveFailed };
+}
 export function DisplayMenu({
   colorMode,
   onColorMode,
+  colorSaveFailed,
 }: {
   colorMode: ColorMode;
   onColorMode: (mode: ColorMode) => void;
+  colorSaveFailed: boolean;
 }) {
   const { preference, locale, setPreference, persistenceError, t } = useLocale();
   const modes = {
@@ -147,6 +173,14 @@ export function DisplayMenu({
       {persistenceError && (
         <Text role="alert">
           {t('언어 설정을 저장하지 못했습니다.', 'Could not save language preference.')}
+        </Text>
+      )}
+      {colorSaveFailed && (
+        <Text role="alert">
+          {t(
+            '화면 설정을 저장하지 못했습니다. 다음 실행에 유지되지 않을 수 있습니다.',
+            'Could not save the appearance setting. It may not be kept next time.',
+          )}
         </Text>
       )}
     </>

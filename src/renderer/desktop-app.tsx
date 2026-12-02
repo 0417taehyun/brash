@@ -9,7 +9,7 @@ import { LiveObservation } from './live-observation.js';
 import { HistoricalWorkspace } from './historical-workspace.js';
 import { HandoffDialog } from './handoff-dialog.js';
 import type { HandoffSource } from '../contracts/handoff.js';
-import { DisplayMenu } from './settings-panel.js';
+import { DisplayMenu, useColorMode } from './settings-panel.js';
 import { MemoryPanel } from './memory-panel.js';
 import { ComposerControls, skillTrigger, useComposerOptions } from './composer-controls.js';
 import type { ComposerSelection } from './composer-controls.js';
@@ -416,7 +416,7 @@ export default function DesktopApp() {
   const [activeId, setActiveId] = useState('');
   const [selections, setSelections] = useState<Record<string, ComposerSelection>>({});
   const [view, setView] = useState<TabId>('chat');
-  const [colorMode, setColorMode] = useState<'light' | 'dark' | 'system'>('system');
+  const { colorMode, setColorMode, saveFailed: colorSaveFailed } = useColorMode();
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [files, setFiles] = useState<Record<string, Attachment[]>>({});
   const [error, setError] = useState<string | { ko: string; en: string }>('');
@@ -957,7 +957,11 @@ export default function DesktopApp() {
                         }}
                       />
                     )}
-                    <DisplayMenu colorMode={colorMode} onColorMode={setColorMode} />
+                    <DisplayMenu
+                      colorMode={colorMode}
+                      onColorMode={setColorMode}
+                      colorSaveFailed={colorSaveFailed}
+                    />
                   </HStack>
                 </HStack>
                 {
