@@ -70,6 +70,17 @@ export default tseslint.config(
           selector: 'JSXAttribute[name.name="style"] Literal[value=/\\d(px|rem|em)\\b/]',
           message: 'Use a spacing or size token instead of a raw px, rem or em value in style.',
         },
+        {
+          selector:
+            'MemberExpression[object.property.name="key"][property.name=/^to(Lower|Upper)Case$/]',
+          message:
+            'Match letter and digit shortcuts with event.code, so they work under any input source.',
+        },
+        {
+          selector: 'BinaryExpression[left.property.name="key"][right.value=/^[a-zA-Z0-9]$/]',
+          message:
+            'Match letter and digit shortcuts with event.code, so they work under any input source.',
+        },
       ],
     },
   },
