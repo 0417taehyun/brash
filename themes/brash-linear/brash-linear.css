@@ -314,6 +314,7 @@
     --size-element-sm: 25px;
     --size-element-md: 28px;
     --size-element-lg: 32px;
+    --color-data-categorical-purple: light-dark(#6B1EFD, #9B6DFF);
     --color-icon-info: var(--color-text-info);
     --color-icon-success: var(--color-text-success);
     --color-icon-warning: var(--color-text-warning);

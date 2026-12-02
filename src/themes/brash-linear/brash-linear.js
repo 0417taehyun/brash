@@ -235,7 +235,8 @@ export const brashLinearTheme = {
     "--spacing-12": "2.625rem",
     "--size-element-sm": "25px",
     "--size-element-md": "28px",
-    "--size-element-lg": "32px"
+    "--size-element-lg": "32px",
+    "--color-data-categorical-purple": "light-dark(#6B1EFD, #9B6DFF)"
   },
   localTokens: {
     "--astryx-theme-neutral-color-status-fill-accent": "light-dark(#0074e2, #6d9cfe)"

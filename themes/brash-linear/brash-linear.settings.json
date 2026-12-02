@@ -51,6 +51,12 @@
       "source": "property",
       "on": "progress-bar-fill",
       "mode": "dark"
+    },
+    {
+      "thing": "--color-data-categorical-purple",
+      "value": "#9B6DFF",
+      "source": "token",
+      "mode": "dark"
     }
   ],
   "lifted": [],
