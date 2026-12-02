@@ -9,7 +9,7 @@ import { LiveObservation } from './live-observation.js';
 import { HistoricalWorkspace } from './historical-workspace.js';
 import { HandoffDialog } from './handoff-dialog.js';
 import type { HandoffSource } from '../contracts/handoff.js';
-import { DisplayMenu, useColorMode } from './settings-panel.js';
+import { SettingsMenu, useColorMode } from './settings-menu.js';
 import { LongMessage } from './long-message.js';
 import { productName } from './product.js';
 import { MemoryPanel } from './memory-panel.js';
@@ -595,9 +595,9 @@ export default function DesktopApp() {
       load={history.load}
       activeAppId={session?.id ?? null}
       activeHistory={historySession}
-      canCreate={canUseProvider}
+      canOpenProject={canUseProvider}
       busy={busy}
-      onCreate={() => {
+      onOpenProject={() => {
         void openProject();
       }}
       onApp={(id) => {
@@ -957,7 +957,7 @@ export default function DesktopApp() {
                         }}
                       />
                     )}
-                    <DisplayMenu
+                    <SettingsMenu
                       colorMode={colorMode}
                       onColorMode={setColorMode}
                       colorSaveFailed={colorSaveFailed}

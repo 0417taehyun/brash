@@ -100,15 +100,15 @@ The Viewer opens HTML that the selected conversation references, plus documents 
 
 Brash uses your existing CLI login and never asks for API keys. Reading history calls no model.
 
-| Data                                               | Where                                                                                                  |
-| -------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| App conversations, runs, bindings and observations | `sessions.json` in `<userData>/local/` (`~/Library/Application Support/Brash/local/`)                  |
-| Run start, end and answer log                      | `<session id>.jsonl` next to it                                                                        |
-| Memory entries                                     | `memory.json` next to it                                                                               |
-| Demo data                                          | `~/.brash-demo/local/` for `npm run desktop:demo`; `BRASH_DATA_DIR` overrides `<userData>`             |
-| Review snapshots and demo workspaces               | `local/snapshots/`, `local/workspaces/`; attachments are copied into the workspace's `attachments/`    |
-| Colour mode and language                           | renderer `localStorage`: `brash.ui.colorMode`, `brash.ui.languagePreference` (older `brash.ui.locale`) |
-| Original Claude Code and Codex history             | stays with each CLI; Brash only reads it                                                               |
+| Data                                               | Where                                                                                                                                                        |
+| -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| App conversations, runs, bindings and observations | `sessions.json` in `<userData>/local/` (`~/Library/Application Support/Brash/local/`)                                                                        |
+| Run start, end and answer log                      | `<session id>.jsonl` next to it                                                                                                                              |
+| Memory entries                                     | `memory.json` next to it                                                                                                                                     |
+| Demo data                                          | `~/.brash-demo/local/` for `npm run desktop:demo`; `BRASH_DATA_DIR` overrides `<userData>`                                                                   |
+| Review snapshots                                   | `local/snapshots/`; attachments are copied into the workspace's `attachments/`. Workspaces made by the removed demo button may remain in `local/workspaces/` |
+| Colour mode and language                           | renderer `localStorage`: `brash.ui.colorMode`, `brash.ui.languagePreference` (older `brash.ui.locale`)                                                       |
+| Original Claude Code and Codex history             | stays with each CLI; Brash only reads it                                                                                                                     |
 
 Everything is plain text on this machine. Provider output, paths and tool arguments may contain private data; there is no production logging.
 

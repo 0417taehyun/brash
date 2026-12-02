@@ -36,7 +36,7 @@ export function useColorMode() {
   };
   return { colorMode, setColorMode: choose, saveFailed };
 }
-export function DisplayMenu({
+export function SettingsMenu({
   colorMode,
   onColorMode,
   colorSaveFailed,
@@ -103,7 +103,10 @@ export function DisplayMenu({
       </DropdownMenu>
       {persistenceError && (
         <Text role="alert">
-          {t('언어 설정을 저장하지 못했습니다.', 'Could not save language preference.')}
+          {t(
+            '언어는 변경했지만 설정을 저장하지 못했습니다. 다음 실행에 유지되지 않을 수 있습니다.',
+            'The language changed, but saving the preference failed. It may not persist after restarting.',
+          )}
         </Text>
       )}
       {colorSaveFailed && (

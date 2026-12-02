@@ -43,6 +43,11 @@ function fakeService(root, runner) {
   ];
   return service;
 }
+async function project(root) {
+  const path = join(root, 'project');
+  await mkdir(path, { recursive: true });
+  return path;
+}
 test('application use cases run through injected ports and roll back an unpersisted review', async () => {
   let nextId = 0;
   let failSave = false;
@@ -106,7 +111,7 @@ test('application use cases run through injected ports and roll back an unpersis
   });
   try {
     await service.initialize();
-    const id = await service.create('claude');
+    const id = await service.create('claude', '/virtual/project');
     assert.equal(service.sessions[0].title, 'Injected workspace');
     service.send({ sessionId: id, text: 'build', attachmentIds: [] });
     await until(() => events.some((event) => event.type === 'run.ended'));
@@ -137,7 +142,7 @@ test('question response is scoped to pending request and completion persists onl
     return { status: 'completed', text: 'Actual delta' };
   });
   try {
-    const id = await service.create('claude');
+    const id = await service.create('claude', await project(root));
     service.send({ sessionId: id, text: 'hello', attachmentIds: [] });
     await until(() => service.snapshot().sessions[0].runs[0].status === 'waiting');
     const run = service.snapshot().sessions[0].runs[0];
@@ -183,7 +188,7 @@ test('cancellation stays stopping until provider has finished cleanup', async ()
       }),
   );
   try {
-    const id = await service.create('codex');
+    const id = await service.create('codex', await project(root));
     service.send({ sessionId: id, text: 'long task', attachmentIds: [] });
     const run = service.snapshot().sessions[0].runs[0];
     service.cancel(run.id);
@@ -205,7 +210,7 @@ test('review snapshot uses the other provider and excludes original write path',
     return { status: 'completed', text: 'result' };
   });
   try {
-    const id = await service.create('claude');
+    const id = await service.create('claude', await project(root));
     const session = service.snapshot().sessions[0];
     await writeFile(join(session.workspacePath, 'index.html'), '<h1>demo</h1>');
     await writeFile(join(root, 'brief.txt'), 'review requirement');
@@ -233,7 +238,7 @@ test('storage failures preserve pending responses and do not start ghost runs', 
     return { status: 'completed', text: 'done' };
   });
   try {
-    const id = await service.create('claude');
+    const id = await service.create('claude', await project(root));
     await mkdir(join(root, 'sessions.tmp'));
     assert.throws(() => service.send({ sessionId: id, text: 'run', attachmentIds: [] }), /EISDIR/);
     assert.equal(calls, 0);
@@ -272,7 +277,7 @@ test('provider cleanup failure is failed even after a cancellation request', asy
       ),
   );
   try {
-    const id = await service.create('claude');
+    const id = await service.create('claude', await project(root));
     service.send({ sessionId: id, text: 'run', attachmentIds: [] });
     const run = service.sessions[0].runs[0];
     service.cancel(run.id);

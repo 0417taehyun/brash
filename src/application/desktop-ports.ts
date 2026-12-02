@@ -46,7 +46,7 @@ export type ReviewSnapshot = {
 };
 
 export interface DesktopWorkspace {
-  create(id: string, folder?: string): Promise<{ path: string; title: string }>;
+  create(id: string, folder: string): Promise<{ path: string; title: string }>;
   collectArtifacts(path: string): Promise<Artifact[]>;
   importAttachment(workspace: string, path: string): Promise<Attachment>;
   readArtifact(workspace: string, path: string): Promise<ArtifactContent>;

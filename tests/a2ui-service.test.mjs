@@ -89,7 +89,9 @@ async function fixture(t, source = protocol(), subsequent) {
     await service.close();
     await rm(root, { recursive: true, force: true });
   });
-  const id = await service.create('claude');
+  const project = join(root, 'project');
+  await mkdir(project);
+  const id = await service.create('claude', project);
   service.send({ sessionId: id, text: '구조를 설명해줘', attachmentIds: [] });
   await settled(service);
   const session = service.sessions[0];
@@ -135,7 +137,7 @@ test('only explicit send starts an action; host resolves canonical source and co
 });
 
 test('unknown, cross-session and duplicate action references cannot start a run', async (t) => {
-  const { service, session, action, calls } = await fixture(t);
+  const { root, service, session, action, calls } = await fixture(t);
   for (const reference of [
     { runId: 'other-run' },
     { surfaceId: 'other-surface' },
@@ -144,7 +146,9 @@ test('unknown, cross-session and duplicate action references cannot start a run'
   ]) {
     assert.throws(() => service.send({ ...action, a2ui: { ...action.a2ui, ...reference } }));
   }
-  const other = await service.create('claude');
+  const otherProject = join(root, 'other-project');
+  await mkdir(otherProject);
+  const other = await service.create('claude', otherProject);
   assert.throws(() => service.send({ ...action, sessionId: other }));
   assert.equal(session.messages.length, 1);
   assert.equal(calls.length, 1);

@@ -36,8 +36,8 @@ export function ProjectNavigation({
   activeHistory,
   onApp,
   onHistory,
-  onCreate,
-  canCreate,
+  onOpenProject,
+  canOpenProject,
   busy,
 }: {
   sessions: Session[];
@@ -47,8 +47,8 @@ export function ProjectNavigation({
   activeHistory: HistorySession | null;
   onApp: (id: string) => void;
   onHistory: (session: HistorySession) => void;
-  onCreate: () => void;
-  canCreate: boolean;
+  onOpenProject: () => void;
+  canOpenProject: boolean;
   busy: boolean;
 }) {
   const { locale, t } = useLocale();
@@ -139,8 +139,8 @@ export function ProjectNavigation({
                   icon={<Icon icon={PlusIcon} />}
                   variant="ghost"
                   size="sm"
-                  onClick={onCreate}
-                  isDisabled={!canCreate || busy}
+                  onClick={onOpenProject}
+                  isDisabled={!canOpenProject || busy}
                 />
               </HStack>
               <HStack gap={2} vAlign="center">
@@ -190,8 +190,8 @@ export function ProjectNavigation({
             <SideNavItem
               label={t('프로젝트 열기', 'Open project')}
               icon={<Icon icon={PlusIcon} size="sm" />}
-              onClick={onCreate}
-              isDisabled={!canCreate || busy}
+              onClick={onOpenProject}
+              isDisabled={!canOpenProject || busy}
             />
           </>
         ) : (

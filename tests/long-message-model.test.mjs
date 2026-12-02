@@ -26,6 +26,12 @@ test('long messages fold to their first 8 lines or 600 characters; short ones st
     assert.equal(messageHead(tall), `${tall.split('\n').slice(0, 8).join('\n')}…`);
     assert.equal(messageHead('a short summary', true), null, 'nothing to fold');
     assert.match(messageHead('one\ntwo\n'.repeat(5), true) ?? '', /…$/);
+    assert.equal(messageHead(`${'\n'.repeat(20)}start`), null, 'nothing left to fold');
+    assert.equal(
+      messageHead(`\n\n\n${'line\n'.repeat(20)}`)?.split('\n')[0],
+      'line',
+      'blank lead skipped',
+    );
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

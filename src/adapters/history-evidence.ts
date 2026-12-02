@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { open, realpath, stat } from 'node:fs/promises';
-import { basename, dirname, extname, isAbsolute, join, resolve } from 'node:path';
+import { basename, dirname, extname, isAbsolute, join, normalize, resolve, sep } from 'node:path';
 import { homedir } from 'node:os';
 import type { HistoryReader } from '../application/desktop-ports.js';
 import type { Session } from '../contracts/desktop.js';
@@ -45,7 +45,7 @@ export function createHistoryEvidenceService(reader: HistoryReader) {
   ): Promise<HistoryEvidence> => {
     const refs = new Map<
       string,
-      HistoryDocumentReference & { isUnbuiltSource: boolean; relative: boolean }
+      HistoryDocumentReference & { isUnbuiltSource: boolean; relative: string | null }
     >();
     for (const ref of page.documents) {
       if (ref.path.includes('\0') || !['.html', '.htm'].includes(extname(ref.path).toLowerCase()))
@@ -54,9 +54,13 @@ export function createHistoryEvidenceService(reader: HistoryReader) {
       if (!isAbsolute(expanded) && !workspace) continue;
       const target = await preferBuilt(resolve(workspace ?? '/', expanded));
       if (!refs.has(target.path))
-        refs.set(target.path, { ...ref, ...target, relative: !isAbsolute(expanded) });
+        refs.set(target.path, {
+          ...ref,
+          ...target,
+          relative: isAbsolute(expanded) ? null : normalize(expanded),
+        });
     }
-    const documents: (HistoryDocument & { relative: boolean })[] = [];
+    const documents: (HistoryDocument & { relative: string | null })[] = [];
     for (const { relative, ...ref } of [...refs.values()].slice(0, 256)) {
       const cacheKey = `${key}:${ref.path}`;
       const id = ids.get(cacheKey) ?? randomUUID();
@@ -84,13 +88,13 @@ export function createHistoryEvidenceService(reader: HistoryReader) {
         ids.delete(oldest);
       }
     }
-    // A relative reference that resolves to nothing, while a file of that name opens, was
-    // resolved from the wrong working folder: hide it.
-    const openable = new Set(
-      documents.filter((item) => item.status === 'available').map((item) => item.name),
-    );
-    const misresolved = (item: (typeof documents)[number]) =>
-      item.relative && item.status === 'missing' && openable.has(item.name);
+    // A relative reference that resolves to nothing, while an openable document's path ends with
+    // that same relative path, was resolved from the wrong working folder: hide the duplicate.
+    const openable = documents.filter((item) => item.status === 'available');
+    const misresolved = ({ relative, status }: (typeof documents)[number]) =>
+      relative !== null &&
+      status === 'missing' &&
+      openable.some((item) => item.path.endsWith(`${sep}${relative}`));
     const notices = [
       ...new Set([...page.notices, ...(refs.size > 256 ? ['history-document-limit'] : [])]),
     ];

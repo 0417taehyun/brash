@@ -1,14 +1,13 @@
-import { mkdir, realpath, rm } from 'node:fs/promises';
+import { realpath, rm } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import type { DesktopWorkspace } from '../application/desktop-ports.js';
 import { collectArtifacts, importAttachment, readArtifact, reviewSnapshot } from './workspace.js';
 
 export function createDesktopWorkspace(storagePath: string): DesktopWorkspace {
   return {
-    async create(id, folder) {
-      const path = folder ? await realpath(folder) : join(storagePath, 'workspaces', id);
-      await mkdir(path, { recursive: true });
-      return { path: await realpath(path), title: folder ? basename(path) : '새 데모 프로젝트' };
+    async create(_id, folder) {
+      const path = await realpath(folder);
+      return { path, title: basename(path) };
     },
     collectArtifacts,
     importAttachment,

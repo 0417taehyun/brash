@@ -91,11 +91,11 @@ function metadata(value: unknown, provider: HistoryProvider, archived: boolean):
   };
 }
 // Tool calls and reasoning belong in Observability; the transcript shows only what was said.
-const hiddenBlock = (kind: unknown) =>
-  kind === 'tool_use' ||
-  kind === 'tool_result' ||
-  (typeof kind === 'string' && /thinking|reasoning/i.test(kind));
-const codexHidden = [
+// Listed exactly, so an unknown block type still shows as unsupported instead of vanishing.
+const hiddenClaudeBlocks = new Set(['tool_use', 'tool_result', 'thinking', 'redacted_thinking']);
+const isHiddenClaudeBlock = (kind: unknown) =>
+  typeof kind === 'string' && hiddenClaudeBlocks.has(kind);
+const hiddenCodexItems = new Set([
   'reasoning',
   'commandExecution',
   'fileChange',
@@ -105,7 +105,7 @@ const codexHidden = [
   'imageView',
   'imageGeneration',
   'collabAgentToolCall',
-];
+]);
 function content(value: unknown): string {
   if (typeof value === 'string') return value;
   if (!Array.isArray(value)) throw new Error('대화 내용 형식이 올바르지 않습니다.');
@@ -114,7 +114,7 @@ function content(value: unknown): string {
     .flatMap((entry) => {
       const block = object(entry);
       const kind = text(block.type, 80);
-      if (hiddenBlock(kind)) return [];
+      if (isHiddenClaudeBlock(kind)) return [];
       if (kind === 'text' || kind === 'input_text' || kind === 'output_text')
         return text(block.text, 20001);
       if (/image/i.test(kind)) return '[이미지 첨부 · 원본 내용은 이 보기에서 표시하지 않습니다.]';
@@ -136,7 +136,7 @@ function claudeMessage(value: unknown): HistoryMessage[] {
   if (
     Array.isArray(body.content) &&
     body.content.length > 0 &&
-    body.content.every((block: unknown) => isRecord(block) && hiddenBlock(block.type))
+    body.content.every((block: unknown) => isRecord(block) && isHiddenClaudeBlock(block.type))
   )
     return [];
   return [
@@ -154,7 +154,7 @@ function codexMessage(value: unknown): HistoryMessage[] {
   const row = object(wrapper.item);
   const id = `${text(wrapper.turnId, 200)}:${text(row.id, 200)}`;
   const kind = text(row.type, 100);
-  if (codexHidden.includes(kind)) return [];
+  if (hiddenCodexItems.has(kind)) return [];
   if (kind === 'userMessage')
     return [{ id, role: 'user', text: content(row.content) || '[텍스트 없는 메시지]' }];
   if (kind === 'agentMessage') {

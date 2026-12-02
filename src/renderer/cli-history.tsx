@@ -123,6 +123,8 @@ export function CliHistoryTranscript({
   const [notices, setNotices] = useState<string[]>([]);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
+  // The last read added no message: its records were all tool calls or reasoning.
+  const [isLastReadEmpty, setIsLastReadEmpty] = useState(false);
   // Where the failed read was asked for: a refresh fails at the top, loading more at the bottom.
   const [error, setError] = useState<{ text: string; more: boolean } | null>(null);
   const generation = useRef(0);
@@ -135,16 +137,27 @@ export function CliHistoryTranscript({
       setStatus('loading');
       setError(null);
       try {
-        const page = await bridge.historyRead(session.provider, session.id, cursor);
-        if (generation.current !== request) return;
-        setSourceSession(page.session);
+        const pages = [await bridge.historyRead(session.provider, session.id, cursor)];
+        // A page of only tool calls or reasoning shows nothing, so read on (up to 5 pages).
+        for (let page = pages[0]; page && !page.messages.length && page.nextCursor;) {
+          if (pages.length >= 5 || generation.current !== request) break;
+          page = await bridge.historyRead(session.provider, session.id, page.nextCursor);
+          pages.push(page);
+        }
+        const last = pages.at(-1);
+        if (generation.current !== request || !last) return;
+        const loaded = pages.flatMap((page) => page.messages);
+        setSourceSession(last.session);
         setMessages((previous) => [
           ...new Map(
-            [...(cursor ? previous : []), ...page.messages].map((message) => [message.id, message]),
+            [...(cursor ? previous : []), ...loaded].map((message) => [message.id, message]),
           ).values(),
         ]);
-        setNotices((previous) => [...new Set([...(cursor ? previous : []), ...page.notices])]);
-        setNextCursor(page.nextCursor);
+        setNotices((previous) => [
+          ...new Set([...(cursor ? previous : []), ...pages.flatMap((page) => page.notices)]),
+        ]);
+        setNextCursor(last.nextCursor);
+        setIsLastReadEmpty(!loaded.length);
         setStatus('ready');
       } catch (cause) {
         if (generation.current === request) {
@@ -245,8 +258,19 @@ export function CliHistoryTranscript({
         ))}
       </VStack>
       <Divider />
-      {!messages.length && status === 'ready' && !nextCursor && (
-        <Text>{t('표시할 대화 메시지가 없습니다.', 'No messages to display.')}</Text>
+      {isLastReadEmpty && status === 'ready' && (
+        <Text role="status">
+          {!messages.length && !nextCursor
+            ? t('표시할 대화 메시지가 없습니다.', 'No messages to display.')
+            : t(
+                '이번에 불러온 기록에는 대화 메시지가 없습니다.',
+                'The records just loaded hold no messages.',
+              )}{' '}
+          {t(
+            '도구 실행과 추론은 Observability 탭에 있습니다.',
+            'Tool runs and reasoning are in the Observability tab.',
+          )}
+        </Text>
       )}
       {messages.map((message) =>
         message.role === 'notice' ? (
@@ -272,8 +296,8 @@ export function CliHistoryTranscript({
                 ? names[session.provider]
                 : message.isCompactSummary
                   ? t(
-                      '이전 대화 요약 · Claude Code가 자동으로 넣음',
-                      'Earlier conversation summary · added by Claude Code',
+                      '이전 대화 요약 · 자동 삽입',
+                      'Earlier conversation summary · added automatically',
                     )
                   : t('사용자', 'You')
             }

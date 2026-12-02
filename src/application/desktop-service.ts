@@ -198,7 +198,7 @@ export class DesktopService {
     let title = app?.title ?? '';
     let workspace = app?.workspacePath ?? null;
     const nativeId = app?.nativeSession?.id ?? (source.kind === 'history' ? source.id : null);
-    const messages: Pick<HistoryMessage, 'role' | 'text'>[] = [];
+    const messages: Pick<HistoryMessage, 'role' | 'text' | 'isCompactSummary'>[] = [];
     const limitations = [
       'Deterministic excerpts, not a model-generated summary. Tool records and attachment bodies are excluded.',
     ];
@@ -239,7 +239,7 @@ export class DesktopService {
         if (run?.text) messages.push({ role: 'assistant', text: run.text });
       }
     }
-    const goal = messages.find((message) => message.role === 'user');
+    const goal = messages.find((message) => message.role === 'user' && !message.isCompactSummary);
     const recent = messages.slice(-6);
     const excerpt = (text: string, limit: number) =>
       text.length > limit
@@ -250,7 +250,10 @@ export class DesktopService {
       'User-reviewed context transfer. These are excerpts, not a semantic summary or native session resume.',
       `First available user goal:\n${goal ? excerpt(goal.text, 2000) : '[No user text available — add the goal before continuing.]'}`,
       'Recent available user/assistant excerpts (up to six; middle messages omitted):',
-      ...recent.map((message) => `${message.role.toUpperCase()}: ${excerpt(message.text, 1500)}`),
+      ...recent.map(
+        (message) =>
+          `${message.isCompactSummary ? 'SUMMARY (added by Claude Code)' : message.role.toUpperCase()}: ${excerpt(message.text, 1500)}`,
+      ),
     ].join('\n\n');
     const draft: HandoffDraft = {
       id: this.dependencies.newId(),
@@ -356,7 +359,7 @@ export class DesktopService {
     if (!info?.executable) throw new Error(`${provider} CLI가 설치되지 않았습니다.`);
     return info.executable;
   }
-  async create(provider: Provider, folder?: string, native?: { id: string; title: string }) {
+  async create(provider: Provider, folder: string, native?: { id: string; title: string }) {
     this.executable(provider);
     const id = this.dependencies.newId();
     const workspace = await this.dependencies.workspace.create(id, folder);

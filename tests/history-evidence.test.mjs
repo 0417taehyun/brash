@@ -265,6 +265,7 @@ test('Viewer opens the built document instead of a same-named unbuilt src fragme
     ),
     join(folder, 'elsewhere', 'design.html'),
     '`design.html`',
+    '`c/same.html`',
   ].join(' ');
   const reader = createHistoryReader({
     claudeList: async () => [info(9)],
@@ -282,8 +283,9 @@ test('Viewer opens the built document instead of a same-named unbuilt src fragme
       ['a/same.html', join(root, 'a', 'same.html'), false],
       ['b/same.html', join(root, 'b', 'same.html'), false],
       ['elsewhere/design.html', join(folder, 'elsewhere', 'design.html'), false],
+      ['c/same.html', join(folder, 'c', 'same.html'), false],
     ],
-    'an absolute missing path stays listed; only the relative one resolved from the wrong folder is hidden',
+    'an absolute missing path, and a missing relative path that names a different file, stay listed; only the relative one resolved from the wrong folder is hidden',
   );
 });
 test('Codex App Server item times and user requests become timeline evidence', () => {

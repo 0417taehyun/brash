@@ -411,8 +411,9 @@ test('Provider handoff prepares editable excerpts without execution and preserve
   controls.read = async () => ({
     session: controls.source,
     messages: [
+      { id: 's', role: 'user', text: 'COMPACT_SUMMARY', isCompactSummary: true },
       { id: 'u', role: 'user', text: 'ORIGINAL_GOAL' },
-      { id: 'secret', role: 'tool', text: 'PRIVATE_TOOL_OUTPUT' },
+      { id: 'secret', role: 'notice', text: 'PRIVATE_TOOL_OUTPUT' },
       { id: 'a', role: 'assistant', text: 'RECENT_ANSWER' },
     ],
     nextCursor: null,
@@ -421,7 +422,8 @@ test('Provider handoff prepares editable excerpts without execution and preserve
   const original = await service.resumeHistory('claude', nativeId);
   const before = structuredClone(service.sessions.find((s) => s.id === original));
   const draft = await service.prepareHandoff({ kind: 'session', id: original }, 'codex');
-  assert.match(draft.brief, /ORIGINAL_GOAL/);
+  assert.match(draft.brief, /First available user goal:\nORIGINAL_GOAL/);
+  assert.match(draft.brief, /SUMMARY \(added by Claude Code\): COMPACT_SUMMARY/);
   assert.match(draft.brief, /RECENT_ANSWER/);
   assert.doesNotMatch(draft.brief, /PRIVATE_TOOL_OUTPUT/);
   assert.equal(draft.sourceNativeId, nativeId);
@@ -485,7 +487,7 @@ test('Codex to Claude handoff uses chronological text pages and excludes tools a
         cursor === null
           ? [
               { id: 'goal', role: 'user', text: 'FIRST_PAGE_GOAL' },
-              { id: 'secret', role: 'tool', text: 'PRIVATE_TOOL_BODY' },
+              { id: 'secret', role: 'notice', text: 'PRIVATE_TOOL_BODY' },
             ]
           : [{ id: 'answer', role: 'assistant', text: 'LAST_PAGE_REPLY' }],
       nextCursor: cursor === null ? 'next-page' : null,
