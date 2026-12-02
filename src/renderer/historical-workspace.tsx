@@ -55,10 +55,6 @@ function EvidenceWorkspace({ source, bridge, view, identity }: Props & { identit
       </VStack>
     );
   const notices: Record<string, string> = {
-    'native-transcript-all-records': t(
-      '압축 이전 기록과 대화 분기를 포함합니다. 현재 활성 대화 문맥과 다를 수 있습니다.',
-      'Includes precompaction records and conversation branches, which may differ from the active conversation.',
-    ),
     'native-transcript-unavailable': t(
       '전체 원본 기록을 읽지 못해 제공된 대화 기록만 표시합니다. 과거 도구와 문서가 빠질 수 있습니다.',
       'The complete native file was unavailable. Available conversation records may omit earlier tools and documents.',
@@ -74,10 +70,6 @@ function EvidenceWorkspace({ source, bridge, view, identity }: Props & { identit
     'history-event-limit': t(
       '이벤트 표시 한도에 도달해 가장 최근 1만 개만 표시합니다. 그 앞의 실행 기록은 빠졌습니다.',
       'The event limit was reached, so only the latest 10,000 are shown. Earlier execution records are omitted.',
-    ),
-    'history-document-misresolved': t(
-      '같은 이름의 문서가 열리므로, 다른 작업 폴더 기준으로 풀려 찾을 수 없는 상대 경로 참조는 목록에서 뺐습니다.',
-      'A file with the same name opens, so relative references that resolved to nothing from another working folder are hidden.',
     ),
     'history-document-limit': t(
       '문서 참조 한도에 도달했습니다. 일부 문서는 목록에서 빠졌습니다.',

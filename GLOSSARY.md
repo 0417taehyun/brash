@@ -51,7 +51,7 @@ Relations: Workspace → App Session → Run → Event. A Run links to a Native 
 - CLI History / 기존 CLI 기록: the Native Sessions Claude Code and Codex keep. Reading never changes them; continuing adds a new turn.
 - History Cursor / 기록 페이지 위치: an opaque position for the next page, valid only for its Provider and conversation.
 - Native Resume / 원래 대화 재개: running a new turn on the stored conversation ID. Reading history and preparing to resume call no model.
-- Historical Evidence / 기존 실행 근거: tool requests, results, IDs, times and HTML references found in CLI history. Precompaction records and branches are labelled; it never becomes an app Run.
+- Historical Evidence / 기존 실행 근거: tool requests, results, IDs, times and HTML references found in CLI history. For Claude it may include precompaction records and branches, which the screen does not label; it never becomes an app Run.
 - Model Selection / 모델 선택 and Reasoning Effort / 추론 수준: a model ID and effort the Provider currently offers, or the CLI default. Effort values differ by model, and a listed model is not proof of access.
 - Skill Invocation / 스킬 실행: asking the Provider to run a chosen skill through its own skill input. The `/` picker is shared UI, not text substitution.
 - Provider Handoff / 다른 에이전트로 이어가기: an editable context excerpt sent to a new conversation with the other Provider, leaving the original intact. Not a resume, a generated summary or a full copy.
@@ -59,7 +59,7 @@ Relations: Workspace → App Session → Run → Event. A Run links to a Native 
 ## Viewer
 
 - Viewer / 뷰어: the tab that opens HTML the selected conversation points to (designs, diagrams, documents) and lets the user use it. Not a list of every project file or image.
-- Document Reference / 문서 참조: HTML a conversation's records name by path. Being referenced does not prove the conversation created it. When an openable file of the same name exists, missing copies resolved against the wrong folder are hidden.
+- Document Reference / 문서 참조: HTML a conversation's records name by path. Being referenced does not prove the conversation created it. When an openable file of the same name exists, missing copies resolved against the wrong folder are hidden without a notice.
 - Unbuilt Source / 빌드 전 원본: a fragment at `<dir>/src/<name>.html`. If `<dir>/<name>.html` exists, the Viewer opens that instead; otherwise the fragment is labelled.
 - Artifact Preview / 산출물 미리보기: viewing or using one Artifact version.
 

@@ -76,7 +76,7 @@ History has its own serializable contracts and a read-only port. Adapters use th
 
 Continuing a conversation saves an app binding to the owning Provider and native ID without a model call. On send, the owner resumes that ID with only the new prompt and app context. Cross-provider reviews never inherit the binding. After a restart, a saved binding may rediscover its source through up to 100 list pages; unknown IDs are rejected.
 
-Viewer and Observability work on history before any resume. For Claude, the registered native JSONL file may supply evidence the SDK's compacted transcript omits; it is labelled as including precompacted records and branches. HTML references are resolved within the session's workspace or their explicit local paths, never by scanning folders.
+Viewer and Observability work on history before any resume. For Claude, the registered native JSONL file may supply evidence the SDK's compacted transcript omits, including precompacted records and branches; the screen does not label this. HTML references are resolved within the session's workspace or their explicit local paths, never by scanning folders.
 
 ## Composer
 

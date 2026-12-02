@@ -283,12 +283,7 @@ export function createHistoryReader(
       const combined: HistoryEvidencePage = { documents: [], events: [], notices: [] };
       if (provider === 'claude' && sources.claudeEvidence) {
         try {
-          const evidence = extractHistoryEvidence(
-            provider,
-            await sources.claudeEvidence(first.session),
-          );
-          evidence.notices.push('native-transcript-all-records');
-          return evidence;
+          return extractHistoryEvidence(provider, await sources.claudeEvidence(first.session));
         } catch {
           combined.notices.push('native-transcript-unavailable');
         }

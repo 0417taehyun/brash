@@ -85,18 +85,14 @@ export function createHistoryEvidenceService(reader: HistoryReader) {
       }
     }
     // A relative reference that resolves to nothing, while a file of that name opens, was
-    // resolved from the wrong working folder: hide it and say so.
+    // resolved from the wrong working folder: hide it.
     const openable = new Set(
       documents.filter((item) => item.status === 'available').map((item) => item.name),
     );
     const misresolved = (item: (typeof documents)[number]) =>
       item.relative && item.status === 'missing' && openable.has(item.name);
     const notices = [
-      ...new Set([
-        ...page.notices,
-        ...(refs.size > 256 ? ['history-document-limit'] : []),
-        ...(documents.some(misresolved) ? ['history-document-misresolved'] : []),
-      ]),
+      ...new Set([...page.notices, ...(refs.size > 256 ? ['history-document-limit'] : [])]),
     ];
     const listed: HistoryDocument[] = documents
       .filter((item) => !misresolved(item))

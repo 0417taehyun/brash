@@ -158,7 +158,6 @@ test('registered Claude raw records reveal precompaction evidence, while SDK con
   await reader.list('claude', null);
   const evidence = await reader.evidence('claude', id(1));
   assert.equal(evidence.documents[0].path, 'old.html');
-  assert.ok(evidence.notices.includes('native-transcript-all-records'));
   assert.equal((await reader.read('claude', id(1), null)).messages[0].id, 'current');
 });
 test('HTML reference extraction rejects remote URLs and data URLs, handles relative and encoded local links', () => {
@@ -286,7 +285,6 @@ test('Viewer opens the built document instead of a same-named unbuilt src fragme
     ],
     'an absolute missing path stays listed; only the relative one resolved from the wrong folder is hidden',
   );
-  assert.ok(evidence.notices.includes('history-document-misresolved'), evidence.notices.join());
 });
 test('Codex App Server item times and user requests become timeline evidence', () => {
   const page = extractHistoryEvidence('codex', [
