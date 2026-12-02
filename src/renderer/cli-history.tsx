@@ -117,7 +117,8 @@ export function CliHistoryTranscript({
   const [notices, setNotices] = useState<string[]>([]);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
-  const [error, setError] = useState('');
+  // Where the failed read was asked for: a refresh fails at the top, loading more at the bottom.
+  const [error, setError] = useState<{ text: string; more: boolean } | null>(null);
   const generation = useRef(0);
   const inFlight = useRef(false);
   const load = useCallback(
@@ -126,7 +127,7 @@ export function CliHistoryTranscript({
       inFlight.current = true;
       const request = ++generation.current;
       setStatus('loading');
-      setError('');
+      setError(null);
       try {
         const page = await bridge.historyRead(session.provider, session.id, cursor);
         if (generation.current !== request) return;
@@ -141,7 +142,7 @@ export function CliHistoryTranscript({
         setStatus('ready');
       } catch (cause) {
         if (generation.current === request) {
-          setError(errorText(cause));
+          setError({ text: errorText(cause), more: cursor !== null });
           setStatus('error');
         }
       } finally {
@@ -164,7 +165,7 @@ export function CliHistoryTranscript({
           status="info"
           title={`${t('읽기 전용 기록', 'Read-only history')} · ${names[session.provider]}${
             sourceSession
-              ? ` · ${t('마지막 변경', 'Updated')} ${new Date(sourceSession.updatedAt).toLocaleString(locale === 'ko' ? 'ko-KR' : 'en-US')}${sourceSession.archived ? t(' · 보관된 세션', ' · Archived session') : ''}`
+              ? ` · ${t('마지막 변경', 'Updated')} ${new Date(sourceSession.updatedAt).toLocaleString(locale === 'ko' ? 'ko-KR' : 'en-US')}${sourceSession.archived ? t(' · 보관된 대화', ' · Archived conversation') : ''}`
               : ''
           }`}
           collapsible={{ defaultIsOpen: false }}
@@ -210,16 +211,25 @@ export function CliHistoryTranscript({
               )}{' '}
               {onResume
                 ? t(
-                    ' 이어서 대화하기를 선택한 뒤 메시지를 전송하면 같은 CLI 세션에서 계속합니다.',
-                    ' Choose Continue conversation, then send a message to continue the same CLI session.',
+                    ' 이어서 대화하기를 선택한 뒤 메시지를 전송하면 같은 CLI 대화에서 계속합니다.',
+                    ' Choose Continue conversation, then send a message to continue the same CLI conversation.',
                   )
                 : t(
-                    ' 아래에 새 메시지를 전송하면 같은 CLI 세션에서 계속합니다.',
-                    ' Send a message below to continue the same CLI session.',
+                    ' 아래에 새 메시지를 전송하면 같은 CLI 대화에서 계속합니다.',
+                    ' Send a message below to continue the same CLI conversation.',
                   )}
             </Text>
           </VStack>
         </Banner>
+        {error && !error.more && (
+          <Text role="alert">
+            {t(
+              '대화 기록을 새로 읽지 못했습니다. 위 시각 기준의 기록입니다.',
+              'Could not refresh the transcript. It shows the record as of the time above.',
+            )}{' '}
+            {t('앱·CLI 메시지:', 'App/CLI message:')} {error.text}
+          </Text>
+        )}
         {notices.map((notice) => (
           <Text key={notice} type="supporting">
             {t('원본 안내:', 'Source note:')} {notice}
@@ -265,9 +275,9 @@ export function CliHistoryTranscript({
       {status === 'loading' && (
         <Text role="status">{t('대화 기록을 읽고 있습니다…', 'Loading transcript…')}</Text>
       )}
-      {error && (
+      {error?.more && (
         <Text role="alert">
-          {t('앱·CLI 메시지:', 'App/CLI message:')} {error}
+          {t('앱·CLI 메시지:', 'App/CLI message:')} {error.text}
         </Text>
       )}
       {nextCursor && (

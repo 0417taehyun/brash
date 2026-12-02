@@ -348,7 +348,7 @@ export function ProjectNavigation({
                 }}
               />
             </HStack>
-            <VStack gap={2} style={{ maxHeight: 160 }} isScrollable>
+            <VStack gap={2} style={{ maxHeight: 'calc(var(--spacing-10) * 4)' }} isScrollable>
               {providers.map((item) => (
                 <VStack key={item} gap={1}>
                   <Text type="supporting">
