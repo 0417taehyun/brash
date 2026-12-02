@@ -1,48 +1,50 @@
-# Brash의 핵심 — 이해하고 검증할 수 있는 에이전트 작업
+# Product principles
 
-상태: 사용자가 명시한 제품 방향과 다음 구현 순서. 용어집·학습·피드백 시스템의 구현 완료 문서가 아니다.
+Agent work you can understand and check.
 
-## 제품이 책임지는 것
+## What the product is responsible for
 
-Brash는 사용자가 작업 의도를 명확히 하고, 에이전트가 수행한 사실과 산출물을 확인하고, 검증 결과를 이해해 다음 작업에 반영하도록 돕는 로컬 하네스다. 모델의 능력은 계속 달라져도 요청·권한·기록·검증·사용자 이해의 일관성은 앱이 책임진다.
+Brash is a local harness that helps the user make an intent clear, see what the agent actually did and produced, understand the check results, and carry that into the next task. Model abilities keep changing; the app keeps requests, permissions, records, checks and the user's understanding consistent.
 
-모델 출력 전체를 결정론적으로 만들 수 있다고 약속하지 않는다. 입력 문맥의 버전, 실행 가능한 도구, 승인 조건, 완료 기준, 검증 명령, 산출물 버전과 결과 처리 규칙을 명시하고 검증 가능한 부분을 코드로 강제한다. 기록 재생이 같은 화면을 만드는 것과 모델 재실행이 같은 답을 만드는 것은 다르다.
+It does not promise deterministic model output. It makes explicit, and enforces in code where it can, the context version, available tools, approval rules, completion criteria, check commands, output versions and how results are handled. Replaying a record gives the same screen; rerunning a model does not give the same answer.
 
-예쁜 그래프만으로 핵심 가치가 성립하지 않는다. 사용자가 “어디서 실패했나”, “어떤 버전을 검증했나”, “내 피드백이 다음 작업에 반영됐나”를 짧은 경로로 확인하지 못하면 로그 표시 도구에 머문다.
+A good-looking graph is not the value. If the user cannot quickly answer "where did it fail?", "which version was checked?" and "did my feedback reach the next run?", Brash is only a log viewer.
 
-## 하나의 사례로 연결
+## One example, end to end
 
-로그인 수정 작업에서 refresh token이라는 말의 뜻을 사용자와 합의한다 → 해당 정의/완료 기준을 실행 문맥에 연결한다 → 타임라인에서 테스트 실패를 선택한다 → 실패한 검증의 입력·출력과 대상 버전을 확인한다 → 이해가 어려우면 이 사건을 사례로 설명/학습한다 → “실패 케이스도 먼저 검증해 달라”는 피드백을 남긴다 → 다음 실행에서 어떤 기준을 채택했는지 표시하고 실제 테스트 결과와 비교한다.
+In a login fix, the user and agent agree what "refresh token" means → that definition and the completion criteria go into the run's context → the user picks the failing test on the timeline → sees that check's input, output and target version → asks for an explanation if it is unclear → leaves feedback: "check the failure cases first" → the next run shows which criterion it used, next to the real test result.
 
-관련 작업이 있으면 각 기능은 필요한 Task/Run/Span/ArtifactVersion 참조로 연결한다. 독립적으로 만든 글로벌 용어와 별도 주제 학습에 실행 ID를 억지로 요구하지 않는다. 대화 기록, 별도 용어 노트, 별도 강의, 별도 피드백 DB를 무관하게 늘리면 사용자가 다시 연결해야 한다.
+When work is related, each feature links to the Task, Run, Span or artifact version it needs. A global term or a stand-alone study topic does not have to carry a run ID. Separate chat logs, term notes, lessons and feedback stores that are not linked make the user do the linking.
 
-## 용어집
+## Glossary
 
-질문형 요구사항 정리와 용어 정리 스킬은 대화 방식이다. 이들이 만든 후보를 저장·검색·수정하는 공통 계약은 Brash가 가져야 Provider가 바뀌어도 유지된다.
+Interview-style requirement skills and term skills are conversations. Brash owns the shared contract that stores, searches and edits what they produce, so it survives a change of Provider.
 
-글로벌 사용자 용어집은 전역 개인 저장소를 기본으로 제안한다. 프로젝트별 의미 차이는 프로젝트 범위 정의로 연결하고 전역 정의를 몰래 덮어쓰지 않는다. “Session”처럼 여러 뜻이 있는 말은 명칭 하나만으로 합치지 않고 개념 ID, 별칭/언어, 범위, 정의, 출처, 버전과 상태(후보/사용자 확인/폐기)를 구분한다. 사용자 확인은 주장의 객관적 진실을 보증하는 상태가 아니라 이 문맥에서 합의했다는 뜻이다.
+Terms are global by default; a project-specific meaning is a project-scoped definition and never silently overwrites the global one. Words with several meanings (such as "session") are not merged by name: keep concept ID, aliases and language, scope, definition, source, version and status (candidate, confirmed by the user, retired). "Confirmed" means agreed in this context, not objectively true.
 
-모든 대화를 자동으로 확정 지식으로 저장하지 않는다. 새 후보·충돌·변경을 드러내고 수정·되돌리기 경로를 둔다. 사용한 정의 버전은 실행에 연결한다. 모델에 매번 글로벌 용어집 전체를 보내기보다 관련 정의를 선택하고 어떤 정의가 전달됐는지 확인할 수 있어야 한다. 공유할 프로젝트 문서는 기존 docs/GLOSSARY/AGENTS 등을 우선하며 .brash는 필수 조건이 아니다.
+Not every conversation becomes knowledge. Show new candidates, conflicts and changes, and let the user edit or undo them. Link the definition version a run used, and send only the relevant definitions, in a way the user can check.
 
-## 학습
+## Learning
 
-study 같은 스킬로 개념을 설명하는 대화를 만들 수 있다. Brash의 역할은 실제 작업/실패/산출물의 어떤 부분에서 시작한 학습인지 연결하고, 사용자가 다시 찾을 수 있게 하는 것이다. 학습 진도는 실행 로그와 분리하며 질문·설명·이해 확인과 출처를 보존한다. 용어 정의를 이해했다는 것, 검증된 기술 사실이라는 것, 에이전트가 설명했다는 것은 서로 다르다.
+A study skill can explain a concept. Brash links where the learning started (a run, failure or output) so the user can find it again, and keeps progress apart from run logs. Understanding a definition, a checked technical fact and an agent's explanation are different things. The user can also start learning on any topic unrelated to current work. Brash does not build a large learning platform first.
 
-진행 중인 작업과 무관하게 사용자가 궁금한 새 주제로도 학습을 시작할 수 있다. 작업에서 시작할 때의 진입점은 선택한 실행 구간이나 용어에서 “왜 이런 결과인가”, “이 개념 이해하기”, “예제로 확인하기”를 요청하는 방식으로 제안한다. 독립적인 대규모 학습 관리 플랫폼은 먼저 만들지 않는다.
+## Observation, feedback and improvement
 
-## 관찰·피드백·개선
+Observation screens are built from facts the host or Provider reported. An A2UI diagram the model drew is commentary, not proof that a test passed. Failures, waiting for approval, unknowns, gaps and retries are never hidden.
 
-관찰 화면은 host/Provider에서 확인한 사실을 기반으로 한다. 모델이 A2UI로 설명한 그림은 보조 해설이며 실제 테스트 성공 증거가 아니다. 실패·승인 대기·알 수 없음·누락·재시도를 숨기지 않는다.
+Feedback attaches to a specific run, tool span, output version or explanation, and separates a correction of fact, a personal preference and a requested work standard. "Feedback exists → included in the next context → actually applied → checked" are separate states; saving feedback is not "learned".
 
-피드백은 특정 Run/도구 구간/산출물 버전/설명에 연결한다. 정정할 사실, 개인 선호, 요청한 작업 기준을 구분한다. 피드백 존재 → 다음 작업 문맥에 포함 → 실제 적용 → 검증 결과를 별도 상태로 기록한다. 저장만 해 놓고 “학습 완료”로 표시하지 않는다.
+The first improvement loop uses explicit user feedback and versioned run criteria. Emotion detection and automatic prompting come later. There is no weight training, so this is not reinforcement learning or self-training. Conflicting or old feedback needs scope, edits, expiry and withdrawal.
 
-첫 개선 루프는 사용자가 명시한 피드백과 버전 있는 실행 기준을 사용한다. 감정 분류·자동 요청은 후속 검토다. 모델 가중치 학습이 없으므로 강화학습이나 모델 자체의 self-training으로 부르지 않는다. 상충하거나 오래된 피드백에는 범위·수정·만료·철회가 필요하다.
+Success is judged by whether users can find the cause and the evidence, whether anything is falsely shown as done, whether feedback is reapplied or withdrawn correctly, and whether the same confusion keeps returning. There are no measured improvement numbers yet.
 
-## 다음 실제 구현 순서
+## Terms not built yet
 
-1. 선택한 타임라인에 실제 도구/승인/종료 이벤트를 연결하고 보존한 로그의 재생과 라이브 표시를 일치시킨다. 지원하지 않는 필드는 명시한다.
-2. 특정 검증과 대상 산출물 버전을 연결하고 사용자가 그 지점에 피드백을 남기는 한 흐름을 구현한다.
-3. 해당 작업의 용어 후보를 글로벌/프로젝트 범위로 정리하고 다음 실행에 선택한 정의·기준이 전달되는 것을 확인한다.
-4. 같은 사건에서 학습을 시작하고 원래 작업으로 돌아오는 진입점을 붙인다.
-
-시안 개선과 함께 이 수직 흐름을 우선한다. 각 기능을 거대한 독립 시스템으로 확장하지 않는다. 성공 판단은 사용자에게 원인과 검증 근거를 찾게 하는 과제, 잘못된 완료 표시 여부, 피드백 재적용·철회 여부, 같은 혼동/수정 요구의 반복을 기준으로 설계한다. 아직 개선 효과를 측정한 수치나 모델 성능 향상 주장은 없다.
+- Task: a goal with completion criteria; one conversation may hold several, one task several runs.
+- Feedback Signal: a hint for when to ask for feedback; never treated as the user's confirmed rating.
+- Feedback Application: passing scoped feedback to a later run and linking proof it was applied. Saving and including feedback exist; checking it was applied does not.
+- Finding and Disposition: a review result with claim, location, impact, evidence and status, and the user's accept, reject or defer decision with a reason. Accepting a finding does not start a change.
+- Verification Evidence: a check that actually ran, with its result, steps to reproduce and target version. A model saying it checked is not evidence.
+- Review Packet: requirements, completion criteria, target version, changes, check results and code access given to a reviewer, kept apart from the implementer's self-assessment.
+- Learning Episode: learning that starts from a term, failure or document and links back to it.
+- Self-improving Harness: updating work criteria, context and checks, with versions, from feedback and evidence. Not weight training, and not guaranteed to improve results.
