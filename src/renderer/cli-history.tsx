@@ -168,7 +168,7 @@ export function CliHistoryTranscript({
               ? ` · ${t('마지막 변경', 'Updated')} ${new Date(sourceSession.updatedAt).toLocaleString(locale === 'ko' ? 'ko-KR' : 'en-US')}${sourceSession.archived ? t(' · 보관된 대화', ' · Archived conversation') : ''}`
               : ''
           }`}
-          collapsible={{ defaultIsOpen: false }}
+          collapsible={{ defaultIsOpen: true }}
           endContent={
             <HStack gap={2} vAlign="center" wrap="wrap">
               {onResume && (
