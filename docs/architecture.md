@@ -98,7 +98,7 @@ Brash uses your existing CLI login and never asks for API keys. Reading history 
 | Data                                               | Where                                                                                                  |
 | -------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
 | App conversations, runs, bindings and observations | `sessions.json` in `<userData>/local/` (`~/Library/Application Support/Brash/local/`)                  |
-| Run start, end and reply log                       | `<session id>.jsonl` next to it                                                                        |
+| Run start, end and answer log                      | `<session id>.jsonl` next to it                                                                        |
 | Memory entries                                     | `memory.json` next to it                                                                               |
 | Demo data                                          | `~/.brash-demo/local/` for `npm run desktop:demo`; `BRASH_DATA_DIR` overrides `<userData>`             |
 | Review snapshots and demo workspaces               | `local/snapshots/`, `local/workspaces/`; attachments are copied into the workspace's `attachments/`    |
