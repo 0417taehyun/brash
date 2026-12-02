@@ -86,7 +86,7 @@ A user may prepare an editable brief and start a new conversation with the other
 
 ## Navigation, observations and memory
 
-The layout keeps projects and conversations on the left, and the selected conversation in the centre with its tabs (Chat, Viewer, Observability, Memory) across the top. The sidebar combines native history and app bindings by Provider and native ID, filtered by canonical project path; dates are latest activity. The display menu stores the colour mode (`light`/`dark`/`system`) and language preference (`system`/`ko`/`en`).
+The layout keeps projects and conversations on the left, and the selected conversation in the centre with its tabs (Chat, Viewer, Observability, Memory) across the top. The sidebar combines native history and app bindings by Provider and native ID, filtered by canonical project path; dates are latest activity. The settings menu (top right, the only settings entry) stores the colour mode (`light`/`dark`/`system`) and language preference (`system`/`ko`/`en`).
 
 Runs record host and adapter lifecycle facts with span and native IDs, source, received time and optional native time; raw tool arguments and outputs are excluded. One Swimlane timeline draws both CLI history and app runs: `renderer/swimlane.tsx` with `swimlane-overview.tsx` and `swimlane-parts.tsx`, over the pure `swimlane-model.ts` and `swimlane-labels.ts`. Derived spans are marked, a record whose end is before its start is flagged, and session-level usage is never summed as per-turn usage.
 

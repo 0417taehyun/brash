@@ -21,7 +21,6 @@ import type { HistorySession } from '../contracts/history.js';
 import type { HistorySource } from './cli-history.js';
 import { filterNavigation, navigationDay, navigationEntries } from './navigation-model.js';
 import type { NavigationEntry } from './navigation-model.js';
-import { SettingsPanel } from './settings-panel.js';
 import { useLocale } from './locale.js';
 import { productName, productShortName } from './product.js';
 
@@ -177,13 +176,6 @@ export function ProjectNavigation({
                   ]}
                 />
               </HStack>
-            </VStack>
-          )
-        }
-        footer={
-          !isCollapsed && (
-            <VStack padding={3}>
-              <SettingsPanel />
             </VStack>
           )
         }
