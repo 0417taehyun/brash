@@ -40,6 +40,7 @@ import {
   ChatBubbleLeftRightIcon,
   PlusIcon,
 } from '@heroicons/react/24/outline';
+import { productShortName } from './product.js';
 
 type Variant = 'tree' | 'focus' | 'rail' | 'timeline' | 'search';
 type Provider = 'claude' | 'codex';
@@ -507,7 +508,7 @@ export default function SidebarPreview() {
       resizable={{ defaultWidth: 360, minWidth: 360, maxWidth: 440 }}
       header={
         <SideNavHeading
-          heading="brash"
+          heading={productShortName}
           subheading={tr('프로젝트와 대화')}
           headerEndContent={
             <IconButton

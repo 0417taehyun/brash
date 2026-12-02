@@ -30,6 +30,7 @@ import {
   stressCalls,
 } from './observability-preview-data.js';
 import type { SampleNode, View, Edge, Words } from './observability-preview-data.js';
+import { productShortName } from './product.js';
 
 const ink = 'var(--color-text-primary)';
 const muted = 'var(--color-text-secondary)';
@@ -888,7 +889,9 @@ export default function ObservabilityPreview() {
         height="fill"
         sideNav={
           <SideNav
-            header={<SideNavHeading heading="brash" subheading="Classic · Observability" />}
+            header={
+              <SideNavHeading heading={productShortName} subheading="Classic · Observability" />
+            }
             footer={
               <VStack gap={2} padding={3}>
                 <Text type="supporting">

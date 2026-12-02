@@ -37,6 +37,7 @@ import {
 import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
 import { useLocale } from './locale.js';
 import { LanguageSettingsPreview } from './language-settings-preview.js';
+import { productShortName } from './product.js';
 
 type WorkState = 'working' | 'queued' | 'completed' | 'failed' | 'waiting' | 'cancelled';
 type LayoutMode = 'pair' | 'quad' | 'focus';
@@ -468,7 +469,7 @@ export default function WorkspacePreview() {
           <SideNav
             header={
               <SideNavHeading
-                heading="brash"
+                heading={productShortName}
                 subheading={t('여러 대화 작업 공간 · 시안', 'Multi-session workspace · mock')}
               />
             }

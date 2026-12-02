@@ -1,3 +1,4 @@
+import { productName, productShortName } from './product.js';
 export const directions = [
   { id: 'classic', name: '01 · Classic', detail: '대화에 집중 · 필요한 정보는 위 탭에서' },
   { id: 'canvas', name: '02 · Canvas', detail: '대화하면서 오른쪽 산출물을 함께 확인' },
@@ -73,8 +74,8 @@ export const initialSessions: Session[] = [
     '검색어 입력과 최근 메모를 한 화면에 두는 방향을 정리했어요. 어떤 내용을 우선 찾는지 알려 주세요.',
   ),
   createSession(
-    'brash',
-    'Bring out of a Shell',
+    productShortName,
+    productName,
     '교차 리뷰 설계',
     'Claude Code가 만든 변경을 Codex로 리뷰하고 싶어.',
     '구현과 리뷰를 별도 세션으로 연결하고, 지적을 채택한 뒤에 수정 요청을 따로 보내는 흐름입니다.',

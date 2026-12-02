@@ -47,6 +47,7 @@ import {
 } from '@heroicons/react/24/outline';
 import { directions, initialSessions, createSession, opposite, version } from './preview-model.js';
 import type { Direction, View, Session } from './preview-model.js';
+import { productName, productShortName } from './product.js';
 
 function Small({ children }: { children: ReactNode }) {
   return (
@@ -646,8 +647,8 @@ export default function DesignPreview() {
             <SideNav
               header={
                 <SideNavHeading
-                  heading="brash"
-                  subheading="Bring out of a Shell"
+                  heading={productShortName}
+                  subheading={productName}
                   icon={<Glyph icon={SparklesIcon} />}
                 />
               }

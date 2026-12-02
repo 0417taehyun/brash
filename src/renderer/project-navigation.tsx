@@ -24,6 +24,7 @@ import { filterNavigation, navigationDay, navigationEntries } from './navigation
 import type { NavigationEntry } from './navigation-model.js';
 import { SettingsPanel } from './settings-panel.js';
 import { useLocale } from './locale.js';
+import { productName, productShortName } from './product.js';
 
 const providers: Provider[] = ['claude', 'codex'];
 const names = { claude: 'Claude Code', codex: 'Codex' };
@@ -122,7 +123,7 @@ export function ProjectNavigation({
       <SideNav
         resizable={{ defaultWidth: 360, minWidth: 320, maxWidth: 440 }}
         collapsible={{ isCollapsed, onCollapsedChange: setIsCollapsed }}
-        header={<SideNavHeading heading="brash" subheading="Bring out of a Shell" />}
+        header={<SideNavHeading heading={productShortName} subheading={productName} />}
         topContent={
           !isCollapsed && (
             <VStack padding={3} gap={2}>

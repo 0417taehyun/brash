@@ -10,6 +10,7 @@ import { HistoricalWorkspace } from './historical-workspace.js';
 import { HandoffDialog } from './handoff-dialog.js';
 import type { HandoffSource } from '../contracts/handoff.js';
 import { DisplayMenu, useColorMode } from './settings-panel.js';
+import { productName } from './product.js';
 import { MemoryPanel } from './memory-panel.js';
 import { ComposerControls, skillTrigger, useComposerOptions } from './composer-controls.js';
 import type { ComposerSelection } from './composer-controls.js';
@@ -834,8 +835,8 @@ export default function DesktopApp() {
                   setDrafts((previous) => ({
                     ...previous,
                     [session.id]: t(
-                      'Bring out of a Shell의 요청 → CLI 실행 → 산출물 → 교차 리뷰 흐름을 이해하기 쉽게 설명해줘. 대화 안에 A2UI 흐름도를 그리고 각 단계를 선택해 후속 질문할 수 있게 해줘. 이어서 Claude 구현→Codex 리뷰와 반대 방향을 비교하는 선택지도 보여줘. 파일이나 HTML은 만들지 말아줘.',
-                      "Explain Bring out of a Shell's request → CLI execution → artifact → cross-provider review flow. Include an inline A2UI diagram with selectable steps for follow-up questions, plus choices comparing Claude implementation → Codex review with the reverse direction. Do not create files or HTML.",
+                      `${productName}의 요청 → CLI 실행 → 산출물 → 교차 리뷰 흐름을 이해하기 쉽게 설명해줘. 대화 안에 A2UI 흐름도를 그리고 각 단계를 선택해 후속 질문할 수 있게 해줘. 이어서 Claude 구현→Codex 리뷰와 반대 방향을 비교하는 선택지도 보여줘. 파일이나 HTML은 만들지 말아줘.`,
+                      `Explain ${productName}'s request → CLI execution → artifact → cross-provider review flow. Include an inline A2UI diagram with selectable steps for follow-up questions, plus choices comparing Claude implementation → Codex review with the reverse direction. Do not create files or HTML.`,
                     ),
                   }))
                 }
@@ -938,7 +939,7 @@ export default function DesktopApp() {
                           : t('개인 작업 공간', 'Personal workspace')}
                     </Small>
                     <Heading level={session ? 1 : 2}>
-                      {historySession?.title ?? session?.title ?? 'Bring out of a Shell'}
+                      {historySession?.title ?? session?.title ?? productName}
                     </Heading>
                   </VStack>
                   <HStack gap={2} vAlign="center" wrap="wrap">
