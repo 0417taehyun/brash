@@ -13,3 +13,7 @@ themes/*/preview*
 themes/*/sheet*
 themes/*/*.history.json
 themes/*/*.pictures.json
+
+# Logs, and local HTML review artifacts (they live outside the repository).
+*.log
+*.html
