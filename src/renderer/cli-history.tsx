@@ -1,0 +1,285 @@
+import { t, useLocale } from './locale.js';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
+import { VStack, HStack } from '@astryxdesign/core/Stack';
+import { Text } from '@astryxdesign/core/Text';
+import { Button } from '@astryxdesign/core/Button';
+import { ChatMessage, ChatMessageBubble } from '@astryxdesign/core/Chat';
+import { Markdown } from '@astryxdesign/core/Markdown';
+import { Collapsible } from '@astryxdesign/core/Collapsible';
+import { Divider } from '@astryxdesign/core/Divider';
+import { Banner } from '@astryxdesign/core/Banner';
+import { IconButton } from '@astryxdesign/core/IconButton';
+import { Icon } from '@astryxdesign/core/Icon';
+import { ArrowPathIcon } from '@heroicons/react/24/outline';
+import type { DesktopBridge } from '../contracts/desktop.js';
+import type { HistoryMessage, HistoryProvider, HistorySession } from '../contracts/history.js';
+
+const names: Record<HistoryProvider, string> = { claude: 'Claude Code', codex: 'Codex' };
+const providers: HistoryProvider[] = ['claude', 'codex'];
+export type HistorySource = {
+  sessions: HistorySession[];
+  nextCursor: string | null;
+  notices: string[];
+  status: 'loading' | 'ready' | 'error';
+  error: string;
+  loadedAt: string | null;
+};
+const emptySource = (): HistorySource => ({
+  sessions: [],
+  nextCursor: null,
+  notices: [],
+  status: 'loading',
+  error: '',
+  loadedAt: null,
+});
+const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
+const keyOf = (session: HistorySession) => `${session.provider}:${session.id}`;
+
+export function useCliHistory(bridge: DesktopBridge | undefined) {
+  const [sources, setSources] = useState<Record<HistoryProvider, HistorySource>>({
+    claude: emptySource(),
+    codex: emptySource(),
+  });
+  const generations = useRef({ claude: 0, codex: 0 });
+  const inFlight = useRef({ claude: false, codex: false });
+  const load = useCallback(
+    async (provider: HistoryProvider, cursor: string | null) => {
+      if (!bridge || inFlight.current[provider]) return;
+      inFlight.current[provider] = true;
+      const generation = ++generations.current[provider];
+      setSources((previous) => ({
+        ...previous,
+        [provider]: { ...previous[provider], status: 'loading', error: '' },
+      }));
+      try {
+        const page = await bridge.historyList(provider, cursor);
+        if (generations.current[provider] !== generation) return;
+        setSources((previous) => ({
+          ...previous,
+          [provider]: {
+            sessions: [
+              ...new Map(
+                [...(cursor ? previous[provider].sessions : []), ...page.sessions].map(
+                  (session) => [keyOf(session), session],
+                ),
+              ).values(),
+            ],
+            nextCursor: page.nextCursor,
+            notices: [...new Set([...(cursor ? previous[provider].notices : []), ...page.notices])],
+            status: 'ready',
+            error: '',
+            loadedAt: new Date().toISOString(),
+          },
+        }));
+      } catch (error) {
+        if (generations.current[provider] === generation)
+          setSources((previous) => ({
+            ...previous,
+            [provider]: { ...previous[provider], status: 'error', error: errorText(error) },
+          }));
+      } finally {
+        if (generations.current[provider] === generation) inFlight.current[provider] = false;
+      }
+    },
+    [bridge],
+  );
+  useEffect(() => {
+    for (const provider of providers) void load(provider, null);
+    const currentGenerations = generations.current;
+    const currentInFlight = inFlight.current;
+    return () => {
+      for (const provider of providers) {
+        currentGenerations[provider]++;
+        currentInFlight[provider] = false;
+      }
+    };
+  }, [load]);
+  return { sources, load };
+}
+
+export function CliHistoryTranscript({
+  session,
+  bridge,
+  onResume,
+  isResuming = false,
+  actions,
+}: {
+  session: HistorySession;
+  bridge: DesktopBridge;
+  onResume?: () => void;
+  isResuming?: boolean;
+  actions?: ReactNode;
+}) {
+  const { locale } = useLocale();
+  const [messages, setMessages] = useState<HistoryMessage[]>([]);
+  const [sourceSession, setSourceSession] = useState<HistorySession | null>(null);
+  const [notices, setNotices] = useState<string[]>([]);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [error, setError] = useState('');
+  const generation = useRef(0);
+  const inFlight = useRef(false);
+  const load = useCallback(
+    async (cursor: string | null) => {
+      if (inFlight.current) return;
+      inFlight.current = true;
+      const request = ++generation.current;
+      setStatus('loading');
+      setError('');
+      try {
+        const page = await bridge.historyRead(session.provider, session.id, cursor);
+        if (generation.current !== request) return;
+        setSourceSession(page.session);
+        setMessages((previous) => [
+          ...new Map(
+            [...(cursor ? previous : []), ...page.messages].map((message) => [message.id, message]),
+          ).values(),
+        ]);
+        setNotices((previous) => [...new Set([...(cursor ? previous : []), ...page.notices])]);
+        setNextCursor(page.nextCursor);
+        setStatus('ready');
+      } catch (cause) {
+        if (generation.current === request) {
+          setError(errorText(cause));
+          setStatus('error');
+        }
+      } finally {
+        if (generation.current === request) inFlight.current = false;
+      }
+    },
+    [bridge, session.provider, session.id],
+  );
+  useEffect(() => {
+    void load(null);
+    return () => {
+      generation.current++;
+      inFlight.current = false;
+    };
+  }, [load]);
+  return (
+    <VStack gap={5} padding={6} style={{ minWidth: 0, overflowWrap: 'anywhere' }}>
+      <VStack gap={2}>
+        <Banner
+          status="info"
+          title={`${t('읽기 전용 기록', 'Read-only history')} · ${names[session.provider]}${
+            sourceSession
+              ? ` · ${t('마지막 변경', 'Updated')} ${new Date(sourceSession.updatedAt).toLocaleString(locale === 'ko' ? 'ko-KR' : 'en-US')}${sourceSession.archived ? t(' · 보관된 세션', ' · Archived session') : ''}`
+              : ''
+          }`}
+          collapsible={{ defaultIsOpen: false }}
+          endContent={
+            <HStack gap={2} vAlign="center" wrap="wrap">
+              {onResume && (
+                <Button
+                  label={t('이어서 대화하기', 'Continue conversation')}
+                  size="sm"
+                  onClick={onResume}
+                  isLoading={isResuming}
+                />
+              )}
+              {actions}
+              <IconButton
+                label={t('대화 기록 새로고침', 'Refresh transcript')}
+                tooltip={t('대화 기록 새로고침', 'Refresh transcript')}
+                icon={<Icon icon={ArrowPathIcon} />}
+                size="sm"
+                variant="ghost"
+                isLoading={status === 'loading'}
+                onClick={() => {
+                  void load(null);
+                }}
+              />
+            </HStack>
+          }
+        >
+          <VStack gap={1}>
+            <Text type="supporting">
+              {sourceSession
+                ? (sourceSession.projectPath ??
+                  t(
+                    '프로젝트 경로가 원본에 기록되지 않았습니다.',
+                    'The source record has no project path.',
+                  ))
+                : t('원본 프로젝트를 확인하고 있습니다…', 'Checking source project…')}
+            </Text>
+            <Text type="supporting">
+              {t(
+                '원본 대화를 읽고 있습니다. 기록을 보는 동안에는 모델을 호출하거나 원본을 수정하지 않습니다.',
+                'Viewing the original conversation does not call a model or modify the source.',
+              )}{' '}
+              {onResume
+                ? t(
+                    ' 이어서 대화하기를 선택한 뒤 메시지를 전송하면 같은 CLI 세션에서 계속합니다.',
+                    ' Choose Continue conversation, then send a message to continue the same CLI session.',
+                  )
+                : t(
+                    ' 아래에 새 메시지를 전송하면 같은 CLI 세션에서 계속합니다.',
+                    ' Send a message below to continue the same CLI session.',
+                  )}
+            </Text>
+          </VStack>
+        </Banner>
+        {notices.map((notice) => (
+          <Text key={notice} type="supporting">
+            {t('원본 안내:', 'Source note:')} {notice}
+          </Text>
+        ))}
+      </VStack>
+      <Divider />
+      {!messages.length && status === 'ready' && (
+        <Text>{t('표시할 대화 메시지가 없습니다.', 'No messages to display.')}</Text>
+      )}
+      {messages.map((message) =>
+        message.role === 'tool' || message.role === 'notice' ? (
+          <Collapsible
+            key={message.id}
+            trigger={
+              <Text type="supporting">
+                {message.role === 'tool'
+                  ? t('도구 기록', 'Tool history')
+                  : t('기록 안내', 'History note')}{' '}
+                · {message.text.split('\n')[0]?.slice(0, 100)}
+              </Text>
+            }
+            defaultIsOpen={false}
+          >
+            <VStack paddingBlock={3}>
+              <Text type="code">{message.text}</Text>
+            </VStack>
+          </Collapsible>
+        ) : (
+          <ChatMessage
+            key={message.id}
+            sender={message.role}
+            name={message.role === 'assistant' ? names[session.provider] : t('사용자', 'You')}
+          >
+            <ChatMessageBubble variant={message.role === 'assistant' ? 'ghost' : 'filled'}>
+              <Markdown density="compact" headingLevelStart={3} contentWidth="100%">
+                {message.text}
+              </Markdown>
+            </ChatMessageBubble>
+          </ChatMessage>
+        ),
+      )}
+      {status === 'loading' && (
+        <Text role="status">{t('대화 기록을 읽고 있습니다…', 'Loading transcript…')}</Text>
+      )}
+      {error && (
+        <Text role="alert">
+          {t('앱·CLI 메시지:', 'App/CLI message:')} {error}
+        </Text>
+      )}
+      {nextCursor && (
+        <Button
+          label={t('다음 대화 기록 더 보기', 'Load more messages')}
+          variant="secondary"
+          isDisabled={status === 'loading'}
+          onClick={() => {
+            void load(nextCursor);
+          }}
+        />
+      )}
+    </VStack>
+  );
+}
