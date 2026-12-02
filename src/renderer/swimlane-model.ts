@@ -315,3 +315,26 @@ export function tickStep(length: number, width: number, axis: 'time' | 'order', 
   const largest = steps[steps.length - 1] ?? 1;
   return steps.find((step) => step >= units) ?? Math.ceil(units / largest) * largest;
 }
+
+/** A length of time, as short as it can be read. */
+export function duration(ms: number) {
+  if (ms > 0 && ms < 1000) return `${Math.max(1, Math.round(ms))}ms`;
+  if (ms > 0 && ms < 10000) return `${(ms / 1000).toFixed(1)}s`;
+  const seconds = Math.round(ms / 1000);
+  if (seconds < 60) return `${seconds}s`;
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes}m ${String(seconds % 60).padStart(2, '0')}s`;
+  return `${Math.floor(minutes / 60)}h ${String(minutes % 60).padStart(2, '0')}m`;
+}
+
+/** An offset from the range start, as precise as the tick step needs. */
+export function clock(ms: number, step: number) {
+  const digits = step < 10 ? 3 : step < 100 ? 2 : step < 1000 ? 1 : 0;
+  const hours = Math.floor(ms / 3600000);
+  const minutes = Math.floor((ms % 3600000) / 60000);
+  const seconds = ((ms % 60000) / 1000).toFixed(digits);
+  if (hours)
+    return `${hours}h ${String(minutes).padStart(2, '0')}m${step < 60000 ? ` ${seconds}s` : ''}`;
+  if (minutes) return step >= 60000 ? `${minutes}m` : `${minutes}m ${seconds}s`;
+  return `${seconds}s`;
+}
