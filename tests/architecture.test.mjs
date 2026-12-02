@@ -113,6 +113,19 @@ const cases = [
     expected: [],
   },
   {
+    name: 'rejects renderer importing a theme folder around the registration',
+    files: {
+      'src/themes/brand/brand.js': 'export const brand = {};',
+      'src/renderer/view.ts': 'export { brand } from "../themes/brand/brand.js";',
+    },
+    expected: ['renderer-dependencies'],
+  },
+  {
+    name: 'rejects renderer model files importing React',
+    files: { 'src/renderer/zoom-model.ts': 'export { useState } from "react";' },
+    expected: ['renderer-models-stay-pure'],
+  },
+  {
     name: 'rejects generated theme files importing application layers',
     files: {
       'src/themes/brand/brand.js': 'export { secret } from "../../main/index.js";',
