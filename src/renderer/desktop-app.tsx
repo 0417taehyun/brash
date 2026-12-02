@@ -10,6 +10,7 @@ import { HistoricalWorkspace } from './historical-workspace.js';
 import { HandoffDialog } from './handoff-dialog.js';
 import type { HandoffSource } from '../contracts/handoff.js';
 import { DisplayMenu, useColorMode } from './settings-panel.js';
+import { LongMessage } from './long-message.js';
 import { productName } from './product.js';
 import { MemoryPanel } from './memory-panel.js';
 import { ComposerControls, skillTrigger, useComposerOptions } from './composer-controls.js';
@@ -855,7 +856,7 @@ export default function DesktopApp() {
                   <ChatMessage sender="user">
                     <ChatMessageBubble>
                       <VStack gap={3}>
-                        <Copy>{message.text}</Copy>
+                        <LongMessage text={message.text} render={(value) => <Copy>{value}</Copy>} />
                         {message.attachments.length > 0 && (
                           <HStack gap={2} wrap="wrap">
                             {message.attachments.map((file) => (

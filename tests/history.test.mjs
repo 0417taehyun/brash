@@ -82,6 +82,7 @@ test('transcripts keep chronological pages and show what was said, not tool call
   const history = Array.from({ length: 101 }, (_, n) => ({
     uuid: id(n + 1),
     type: n % 2 ? 'assistant' : 'user',
+    ...(n === 4 || n === 5 ? { isCompactSummary: true } : {}),
     message: {
       content:
         n === 0
@@ -113,6 +114,11 @@ test('transcripts keep chronological pages and show what was said, not tool call
   assert.match(first.messages[0].text, /first/);
   assert.match(first.messages[0].text, /이미지/);
   assert.doesNotMatch(first.messages[0].text, /Write|도구/);
+  assert.deepEqual(
+    first.messages.filter((message) => message.isCompactSummary).map((message) => message.text),
+    ['message-4'],
+    'only a user record marked by the SDK is a continuation summary',
+  );
   assert.doesNotMatch(JSON.stringify(first), /DO_NOT_SHOW/);
   const next = await reader.read('claude', id(1), first.nextCursor);
   assert.equal(next.messages[0].text, 'message-100');

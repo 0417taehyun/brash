@@ -144,6 +144,8 @@ function claudeMessage(value: unknown): HistoryMessage[] {
       id,
       role: role === 'system' ? 'notice' : role,
       text: content(body.content) || '[텍스트 없는 메시지]',
+      // The SDK marks the summary Claude Code injects to continue a compacted conversation.
+      ...(role === 'user' && row.isCompactSummary === true ? { isCompactSummary: true } : {}),
     },
   ];
 }

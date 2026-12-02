@@ -14,6 +14,7 @@ import { Icon } from '@astryxdesign/core/Icon';
 import { ArrowPathIcon } from '@heroicons/react/24/outline';
 import type { DesktopBridge } from '../contracts/desktop.js';
 import type { HistoryMessage, HistoryProvider, HistorySession } from '../contracts/history.js';
+import { LongMessage } from './long-message.js';
 
 const names: Record<HistoryProvider, string> = { claude: 'Claude Code', codex: 'Codex' };
 const providers: HistoryProvider[] = ['claude', 'codex'];
@@ -35,6 +36,11 @@ const emptySource = (): HistorySource => ({
 });
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 const keyOf = (session: HistorySession) => `${session.provider}:${session.id}`;
+const markdown = (text: string) => (
+  <Markdown density="compact" headingLevelStart={3} contentWidth="100%">
+    {text}
+  </Markdown>
+);
 
 export function useCliHistory(bridge: DesktopBridge | undefined) {
   const [sources, setSources] = useState<Record<HistoryProvider, HistorySource>>({
@@ -261,12 +267,27 @@ export function CliHistoryTranscript({
           <ChatMessage
             key={message.id}
             sender={message.role}
-            name={message.role === 'assistant' ? names[session.provider] : t('사용자', 'You')}
+            name={
+              message.role === 'assistant'
+                ? names[session.provider]
+                : message.isCompactSummary
+                  ? t(
+                      '이전 대화 요약 · Claude Code가 자동으로 넣음',
+                      'Earlier conversation summary · added by Claude Code',
+                    )
+                  : t('사용자', 'You')
+            }
           >
             <ChatMessageBubble variant={message.role === 'assistant' ? 'ghost' : 'filled'}>
-              <Markdown density="compact" headingLevelStart={3} contentWidth="100%">
-                {message.text}
-              </Markdown>
+              {message.role === 'assistant' ? (
+                markdown(message.text)
+              ) : (
+                <LongMessage
+                  text={message.text}
+                  isFoldedAlways={message.isCompactSummary === true}
+                  render={markdown}
+                />
+              )}
             </ChatMessageBubble>
           </ChatMessage>
         ),

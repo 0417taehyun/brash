@@ -16,6 +16,8 @@ export type HistoryMessage = {
   id: string;
   role: 'user' | 'assistant' | 'notice';
   text: string;
+  /** Claude Code injected this user message to continue a compacted conversation. */
+  isCompactSummary?: true;
 };
 export type HistoryTranscript = {
   session: HistorySession;
@@ -87,6 +89,7 @@ export function parseHistoryTranscript(value: unknown): HistoryTranscript {
       id: message.id,
       text: message.text,
       role,
+      ...(message.isCompactSummary === true ? { isCompactSummary: true } : {}),
     };
   });
   return {
