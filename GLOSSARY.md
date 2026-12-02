@@ -1,138 +1,87 @@
-# Bring out of a Shell — 용어집
+# Glossary
 
-앱 이름은 Brash(**BR**ing out of **A** **SH**ell)다. 패키지 이름, `brash-app://`, 저장 키는 그대로 `brash`를 쓴다.
+The product is Bring out of a Shell; the app is Brash (**BR**ing out of **A** **SH**ell). The package, `brash-app://` and storage keys use `brash`.
 
-상태 표기: **구현됨**(현재 앱 코드에 있음) · **제안**(설계 문서나 시안에만 있음) · **보류**(사용자가 뒤로 미룸).
+This lists terms the app implements. Proposed terms are defined in [docs/proposals/](docs/proposals/) and [Product principles](docs/product-principles.md#terms-not-built-yet). The Korean name after a slash is what the screen shows.
 
-## 핵심 용어
+## Core
 
-| 용어                           | 상태   | 이 프로젝트에서의 정의                                                                      | 구분해야 할 것                                                      |
-| ------------------------------ | ------ | ------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
-| Bring out of a Shell           | 구현됨 | 로컬 개발 에이전트를 Electron의 웹 UI에서 실행하고 상호작용·문서·기록을 연결하는 제품       | 범용 OS 셸이나 모든 CLI의 GUI 변환을 뜻하지 않음                    |
-| Provider                       | 구현됨 | Claude Code, Codex처럼 실행·세션·권한 규칙을 제공하는 에이전트 도구                         | 모델 공급자와 구분                                                  |
-| Provider Adapter               | 구현됨 | 각 Provider의 실행 및 제어 프로토콜을 앱 내부 계약으로 변환하는 모듈                        | 출력 JSON 파서만으로는 부족                                         |
-| Capability                     | 제안   | 특정 Provider/버전이 지원하는 기능. 예: 승인 응답, 중단, 재개, 사용량 보고                  | 미지원 기능을 지원하는 것처럼 모사하지 않음                         |
-| Workspace                      | 구현됨 | 사용자가 선택한 프로젝트 디렉터리와 그 작업 문맥                                            | OS 보안 격리 경계가 아님                                            |
-| 대화                           | 구현됨 | 화면에서 쓰는 단어는 "대화" 하나다. 아래 두 내부 용어를 모두 "대화"로 보인다                | 화면에 "세션"·"Session"을 섞어 쓰지 않음                            |
-| Native Session                 | 구현됨 | Provider가 자기 저장소에 남긴 대화. 원본 ID로 읽고 재개한다                                 | 프로세스 수명, 사용자 작업과 구분. 이전 이름 Provider Session       |
-| App Session                    | 구현됨 | 앱이 한 Workspace에서 만든 대화·실행·문서 기록. 코드의 `Session` 타입                       | Native Session과 연결될 수 있지만 같은 저장소가 아님                |
-| Task                           | 제안   | 사용자가 달성하려는 목표와 완료 기준의 단위                                                 | 하나의 대화에 여러 작업, 하나의 작업에 여러 실행 가능               |
-| Run                            | 구현됨 | 요청 하나를 처리하려고 시작한 실행 시도. 시작·종료·실패 및 사용량의 귀속 단위               | 재시도는 새 Run; 재개 관계는 기록                                   |
-| Turn                           | 구현됨 | 사용자 입력에 대한 에이전트의 응답 사이클. 기존 기록은 사용자 요청 단위로 나눠 읽는다       | 도구 호출 한 번과 다름                                              |
-| Event                          | 구현됨 | 특정 실행에서 관측한 사실                                                                   | UI 상태나 사용자 명령과 구분                                        |
-| Command                        | 구현됨 | 사용자 또는 앱이 Provider에 요청하는 동작(전송·중단·응답)                                   | 요청했다고 성공한 것은 아님                                         |
-| Interaction Request            | 구현됨 | 질문·선택·승인 등 사용자의 응답이 필요한 요청                                               | 일반 채팅 메시지와 구분; 요청 ID와 만료/취소 상태 필요              |
-| Approval                       | 구현됨 | 파일 변경·명령 실행 등의 권한 판단                                                          | 질문 응답이나 결과 만족도와 구분                                    |
-| Artifact                       | 구현됨 | 앱 Run이 만든, 출처 실행과 버전이 연결된 산출물                                             | 대화 기록이 가리키기만 한 HTML(Document Reference)과 구분           |
-| A2UI                           | 구현됨 | 에이전트가 UI 구조·데이터를 선언하는 프로토콜                                               | CLI 스트리밍 프로토콜이나 임의 HTML 실행 방식이 아님                |
-| Skill                          | 구현됨 | 에이전트가 특정 작업을 수행하도록 제공하는 지침·자원 묶음                                   | 앱이 보장하는 실행 이벤트나 Hook과 다름                             |
-| Hook                           | 보류   | 명시된 수명주기 시점에 실행되는 연결 지점                                                   | Provider별 지원 범위 확인 필요; 감정 판별 자체가 아님               |
-| Feedback                       | 구현됨 | 사용자가 특정 결과·작업·도구 동작에 남긴 평가와 수정 요구. 메모리의 `feedback` 종류         | 추론된 감정과 구분                                                  |
-| Feedback Signal                | 제안   | 피드백 요청 시점을 고르는 단서                                                              | 사용자의 확정 평가나 정답 레이블로 취급하지 않음                    |
-| Memory                         | 구현됨 | 이후 실행에서 검색·참조할 수 있는 지속 정보                                                 | 로그 전체나 검증된 사실과 동의어가 아님                             |
-| Harness                        | 구현됨 | 실행·권한·문맥 주입·기록·평가를 관리하는 주변 시스템                                        | 모델 자체와 구분                                                    |
-| Feedback-conditioned Execution | 제안   | 이전 피드백을 검색하여 다음 실행의 문맥·규칙에 반영하는 방식. 현재는 메모리 포함까지 구현됨 | 모델 파라미터나 정책을 학습시키지 않으면 강화학습이라고 부르지 않음 |
-| Observability                  | 구현됨 | 이벤트·상태·도구 실행·문서·사용량·피드백을 연결해 실행을 설명할 수 있는 능력                | JSONL 파일 저장 자체로 완성되지 않음                                |
-| JSONL                          | 구현됨 | 한 줄에 JSON 레코드 하나를 기록하는 직렬화 형식                                             | 세션 모델·검색 DB·관측 시스템과 구분                                |
-| Usage                          | 구현됨 | Provider가 보고한 입력·출력·캐시 등의 사용량                                                | 누락은 0이 아니라 unknown; 비용과 동일하지 않음                     |
-| Projection                     | 구현됨 | 이벤트로부터 계산한 화면용 상태·조회 데이터(예: 실행 구간, 레인 배치)                       | 원문 이벤트와 분리하고 재구성 가능하게 설계                         |
+| Term                 | Meaning                                                                                                   | Not to confuse with                                     |
+| -------------------- | --------------------------------------------------------------------------------------------------------- | ------------------------------------------------------- |
+| Bring out of a Shell | Runs local coding agents in an Electron UI and links their interactions, documents and records            | Not a general OS shell or a GUI for every CLI           |
+| Provider             | An agent tool with its own run, conversation and permission rules: Claude Code or Codex                   | A model vendor                                          |
+| Provider Adapter     | Turns a Provider's run and control protocol into the app's internal contract                              | A JSON output parser alone                              |
+| Workspace            | The project folder the user chose, and its working context                                                | An OS security boundary                                 |
+| Conversation / 대화  | The only word the screen uses for both kinds of session below                                             | Never mix "세션" or "Session" into the screen           |
+| Native Session       | A conversation the Provider stores itself, read and resumed by its original ID                            | A process lifetime                                      |
+| App Session          | The conversations, runs and documents the app records in one Workspace (the `Session` type in code)       | May link to a Native Session but is stored separately   |
+| Run                  | One attempt to handle a request; start, end, failure and usage belong to it                               | A retry is a new Run                                    |
+| Turn                 | One agent response cycle to user input; history is read one user request at a time                        | A single tool call                                      |
+| Event                | A fact observed in a run                                                                                  | UI state or a user command                              |
+| Command              | An action the user or app asks a Provider to do: send, cancel, answer                                     | Asking is not succeeding                                |
+| Interaction Request  | A question, choice or approval that needs the user's answer, with a request ID and expiry or cancel state | An ordinary chat message                                |
+| Approval             | A permission decision for a file change or command                                                        | Answering a question, or liking a result                |
+| Artifact             | An output an app Run created, with its source run and version                                             | HTML a conversation only points to (Document Reference) |
+| A2UI                 | A protocol in which the agent declares UI structure and data                                              | A CLI streaming protocol or arbitrary HTML              |
+| Skill                | Instructions and resources that help an agent do a specific job                                           | An event or hook the app guarantees                     |
+| Feedback             | The user's rating or change request on a result, task or tool action; the `feedback` kind of memory       | Inferred emotion                                        |
+| Memory / 메모리      | Saved notes, terms and feedback a later run can include                                                   | A full log, or verified facts                           |
+| Harness              | The system around the model that manages runs, permissions, context, records and checks                   | The model                                               |
+| Observability        | Explaining a run by linking events, state, tools, documents, usage and feedback                           | Saving a JSONL file                                     |
+| JSONL                | One JSON record per line                                                                                  | A session model, search database or observation system  |
+| Usage                | Input, output and cache amounts a Provider reported                                                       | Missing is unknown, not zero; not cost                  |
+| Projection           | Screen data computed from events, such as spans and lane layout                                           | The original events; it can be rebuilt                  |
 
-## 주요 관계
+Relations: Workspace → App Session → Run → Event. A Run links to a Native Session, Interaction Requests, Artifacts and Usage. An App Session holds implementation and review runs; a cross-provider review runs in its own Native Session.
 
-구현됨: Workspace → App Session → Run → Event
+## Cross-provider review
 
-Run → Native Session / Interaction Request / Artifact / Usage
+- Cross-provider Review / 교차 리뷰: one Provider reviews another's output. Using a different model does not guarantee independence.
+- Implementation Run / 구현 실행: creates or changes output for the requirements; either Provider can do it.
+- Review Run / 리뷰 실행: checks a fixed output version against requirements and evidence, in a separate conversation and without write permission.
+- Review Target / 리뷰 대상: the identifiable fixed version under review (`targetVersion`), not the changing working folder.
+- Stale Review / 오래된 리뷰: a review whose target has since changed. Its findings stay, linked to their version.
+- Review request is a user action that starts a review run; tool approval is a separate permission decision. Provider and model are separate fields: a different CLI does not prove a different model or version.
 
-제안: Workspace → Task → Run. Feedback → 평가 대상(Task, Run 또는 Artifact) → 검토된 Memory → 이후 Run.
+## CLI history and local runs
 
-한 App Session에는 구현·리뷰 Run이 연결되며, 교차 리뷰는 별도 Native Session에서 수행한다. 임의의 기존 대화를 가져와 합치는 범용 UX는 범위에 포함하지 않았다.
+- Local-first / 로컬 중심: the UI, run management and app records stay on the user's machine; Provider model calls are unchanged.
+- Authentication Mode / 인증 방식: the subscription login or API key the Provider uses. The app never changes it.
+- Control Interface / 제어 인터페이스: the SDK, App Server or CLI I/O used to drive an existing agent; not a separate model service.
+- CLI History / 기존 CLI 기록: the Native Sessions Claude Code and Codex keep. Reading never changes them; continuing adds a new turn.
+- History Cursor / 기록 페이지 위치: an opaque position for the next page, valid only for its Provider and conversation.
+- Native Resume / 원래 대화 재개: running a new turn on the stored conversation ID. Reading history and preparing to resume call no model.
+- Historical Evidence / 기존 실행 근거: tool requests, results, IDs, times and HTML references found in CLI history. Precompaction records and branches are labelled; it never becomes an app Run.
+- Model Selection / 모델 선택 and Reasoning Effort / 추론 수준: a model ID and effort the Provider currently offers, or the CLI default. Effort values differ by model, and a listed model is not proof of access.
+- Skill Invocation / 스킬 실행: asking the Provider to run a chosen skill through its own skill input. The `/` picker is shared UI, not text substitution.
+- Provider Handoff / 다른 에이전트로 이어가기: an editable context excerpt sent to a new conversation with the other Provider, leaving the original intact. Not a resume, a generated summary or a full copy.
 
-## 교차 리뷰
+## Viewer
 
-| 용어                              | 상태   | 정의                                                                             | 주의점                                                              |
-| --------------------------------- | ------ | -------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
-| Cross-provider Review / 교차 리뷰 | 구현됨 | 한 Provider의 산출물을 다른 Provider로 검토하는 흐름                             | 다른 모델 사용만으로 독립성이나 무편향을 보장하지 않음              |
-| Implementation Run / 구현 실행    | 구현됨 | 요구사항에 따라 작업 산출물을 생성·수정하는 실행 역할                            | Claude Code나 Codex 어느 쪽도 맡을 수 있음                          |
-| Review Run / 리뷰 실행            | 구현됨 | 특정 산출물 버전을 요구사항과 증거에 대조하는 실행 역할                          | 구현 실행과 별도 세션. 리뷰 실행에는 직접 수정 권한을 부여하지 않음 |
-| Review Target / 리뷰 대상         | 구현됨 | 검토할 코드·문서의 식별 가능한 고정 버전(`targetVersion`)                        | 검토 중 바뀌는 작업 디렉터리와 구분                                 |
-| Stale Review / 오래된 리뷰        | 구현됨 | 리뷰 대상 이후 작업이 바뀌어 현재 버전에 적용 여부를 재확인해야 하는 리뷰        | 기존 지적을 삭제하지 않고 버전 관계를 유지                          |
-| Review Packet / 리뷰 자료 묶음    | 제안   | 요구사항·완료 기준·대상 버전·변경 내용·검증 결과·관련 코드 접근 범위             | 구현자의 자기평가는 기본 근거와 분리하는 안을 제안                  |
-| Finding / 리뷰 지적               | 제안   | 문제 주장, 위치, 영향, 근거, 확인 상태를 가진 검토 결과. 현재 리뷰 결과는 텍스트 | 모델의 확신 정도를 사실 확인으로 취급하지 않음                      |
-| Disposition / 지적 처리 결정      | 제안   | 지적의 수용·기각·보류 및 그 이유                                                 | 사용자 피드백이나 수정 완료 여부와 구분                             |
-| Verification Evidence / 검증 근거 | 제안   | 실제 실행한 검사, 관측 결과, 재현 절차와 적용 대상 버전                          | 모델이 검사했다고 서술하는 것만으로 검증 완료가 아님                |
-
-교차 리뷰 관계(제안 포함): Implementation Run → Review Target → Review Run → Finding → Disposition → 필요 시 새 Implementation Run.
-Provider와 Model은 별도 필드다. 서로 다른 CLI를 사용했다는 사실만으로 실제 모델 종류와 버전까지 확인된 것은 아니다.
-
-상호작용 구분:
-
-- 리뷰 요청 · 구현됨: 사용자가 다른 Provider의 검토 실행을 시작하는 동작.
-- 지적 채택 · 제안: Finding을 수용한다는 기록. 코드 변경을 시작하지 않는다.
-- 수정 요청 · 제안: 사용자가 선택한 지적을 구현 에이전트에 전달하고 수정 실행을 시작하는 별도 동작.
-- 재리뷰 요청 · 제안: 변경된 버전을 새 리뷰 대상으로 검토하는 별도 동작.
-- 도구 승인 · 구현됨: Provider가 특정 도구 실행에 요구하는 권한 판단. 위 동작과 대체 관계가 아니다.
-
-## 로컬 실행과 기존 기록
-
-- Local-first / 로컬 중심 · 구현됨: UI·실행 관리·앱 기록을 사용자 컴퓨터에 둔다. 기존 Provider의 원격 모델 호출은 유지된다.
-- Authentication Mode / 인증 방식 · 구현됨: Provider가 사용하는 구독 로그인·API key 등. SDK라는 연결 도구와 구분한다. 앱은 인증 방식을 바꾸지 않는다.
-- Control Interface / 제어 인터페이스 · 구현됨: SDK·App Server·CLI 입출력처럼 기존 에이전트의 실행과 상호작용을 제어하는 통로. 별도 모델 서비스를 뜻하지 않는다.
-- CLI History / 기존 CLI 기록 · 구현됨: Claude Code·Codex가 전역 저장소에서 관리하는 Native Session 목록과 내용. 조회만으로 원본을 수정하지 않으며, 명시적으로 이어서 전송하면 원본에 새 턴이 추가된다.
-- History Cursor / 기록 페이지 위치 · 구현됨: 목록 또는 특정 대화의 다음 페이지를 조회하는 불투명한 식별자. Provider와 대화 범위를 벗어나 재사용할 수 없다.
-- Native Resume / 원래 대화 재개 · 구현됨: Provider가 저장한 대화 ID로 새 턴을 실행하는 것. 기록을 화면에 읽어오는 동작이나 과거 텍스트를 새 대화에 넣는 동작과 다르다. 기록 조회와 재개 준비는 모델을 호출하지 않는다.
-- Historical Evidence / 기존 실행 근거 · 구현됨: 원본 CLI 기록에 남은 도구 요청·결과·식별자·시각·HTML 참조. 압축 이전 기록이나 분기를 포함하면 이를 밝히며, 새로운 앱 Run이나 현재 활성 문맥으로 취급하지 않는다.
-- Model Selection / 모델 선택 · 구현됨: 특정 Provider가 현재 공개한 모델 ID를 실행 요청에 지정하는 것. CLI 기본값을 유지하는 선택과 구분하며 계정 사용 권한을 보장하지 않는다.
-- Reasoning Effort / 추론 수준 · 구현됨: 선택한 모델이 지원하는 추론 강도 설정. Provider·모델마다 값이 다르므로 공통 고정 목록으로 가정하지 않는다.
-- Skill Invocation / 스킬 실행 · 구현됨: 사용자가 고른 스킬을 Provider의 실제 스킬 입력·도구로 요청하는 것. 화면의 `/`는 공통 선택 UI이며 일반 텍스트 치환과 구분한다.
-
-## 뷰어와 문서
-
-- Viewer / 뷰어 · 구현됨: 상단 탭 이름. 선택한 대화가 가리킨 HTML 시안·도식·학습 문서를 웹 화면처럼 열고 조작한다. 프로젝트의 모든 파일이나 PNG 목록을 뜻하지 않는다.
-- Document Reference / 문서 참조 · 구현됨: 대화 기록이 경로로 가리킨 HTML. Viewer가 여는 대상이다. 참조되었다는 사실이 그 대화에서 생성되었다는 증거는 아니다. 같은 이름의 열 수 있는 문서가 있으면, 잘못된 작업 폴더 기준으로 풀린 없는 사본은 목록에서 뺀다.
-- Unbuilt Source / 빌드 전 원본 · 구현됨: `<폴더>/src/<이름>.html`에 있는, 완성된 HTML 문서가 아닌 조각. 같은 이름의 빌드 결과(`<폴더>/<이름>.html`)가 있으면 그것을 대신 열고, 없으면 "빌드 전 원본"으로 표시한다.
-- Artifact Preview / 산출물 미리보기 · 구현됨: Artifact 버전 하나를 읽거나 조작하는 화면. 실제 도구 실행 기록과 구분한다.
-- Live Preview / 실행 중 미리보기 · 제안: 로컬 개발 서버 등의 현재 화면. 내용이 바뀔 수 있으므로 고정된 리뷰 대상 버전과 동일시하지 않는다.
-- Region Annotation / 영역 주석 · 보류: 문서 버전과 화면 좌표·스크린샷에 연결한 사용자 의견. 영역 선택만으로 코드 수정이 실행되거나 React 소스 위치가 확정되는 것은 아니다.
-
-## 대화 인계
-
-- HANDOFF.md / 작업 인계 문서 · 구현됨(작업 흐름 문서, 앱 기능 아님): 한 에이전트 작업을 다른 에이전트나 다음 대화가 이어받도록 남기는 파일.
-- Provider Handoff / Provider 간 대화 인계 · 구현됨(앱 기능): 원본 대화를 보존하고 편집 가능한 문맥 발췌를 새 Provider 대화에 전달하는 것. 같은 native ID로 이어가는 Resume와 다르며, 자동 의미 요약이나 완전한 대화 복제가 아니다.
+- Viewer / 뷰어: the tab that opens HTML the selected conversation points to (designs, diagrams, documents) and lets the user use it. Not a list of every project file or image.
+- Document Reference / 문서 참조: HTML a conversation's records name by path. Being referenced does not prove the conversation created it. When an openable file of the same name exists, missing copies resolved against the wrong folder are hidden.
+- Unbuilt Source / 빌드 전 원본: a fragment at `<dir>/src/<name>.html`. If `<dir>/<name>.html` exists, the Viewer opens that instead; otherwise the fragment is labelled.
+- Artifact Preview / 산출물 미리보기: viewing or using one Artifact version.
 
 ## A2UI
 
-- A2UI Catalog / 화면 카탈로그 · 구현됨: 에이전트와 앱이 합의한 컴포넌트 및 이벤트 형식. 현재 `urn:brash:a2ui:explanation:1`은 흐름도·대안 비교를 위한 앱 전용 카탈로그이며 Astryx 렌더러에 연결된다.
-- A2UI Surface / 응답 화면 · 구현됨: 한 에이전트 응답 안의 식별 가능한 구조화 화면. 앱의 상단 탭이나 HTML 문서와 다르다.
-- A2UI Action / 화면 선택 이벤트 · 구현됨: 사용자가 화면에서 명시적으로 보낸 선택. 원래 화면·컴포넌트와 문맥을 연결하며, 도구 실행 승인과 구분한다.
+- A2UI Catalog / 화면 카탈로그: the components and events the agent and app agree on. `urn:brash:a2ui:explanation:1` covers flow diagrams and option comparisons, rendered with Astryx.
+- A2UI Surface / 응답 화면: one identifiable structured view inside an agent reply; not a top tab or an HTML document.
+- A2UI Action / 화면 선택 이벤트: a choice the user sent from a surface, linked to its surface and component; not a tool approval.
 
-## 실행 관측
+## Observability
 
-- Swimlane / 주체별 타임라인 · 구현됨: 가로축을 시간(또는 기록 순서)으로, 세로를 Lane으로 나눠 실행을 그리는 화면. 기존 기록과 앱 실행이 같은 컴포넌트를 쓴다. 범위는 기존 기록은 사용자 요청 하나, 앱 실행은 Run 하나이며 "전체"도 고를 수 있다.
-- Lane / 레인 · 구현됨: 한 Actor와 종류의 줄. 예: "사용자 · 요청", "Codex · 리뷰", "Codex · 도구". 같은 레인에서 겹치는 항목은 아래 줄로 내려 그린다.
-- Actor / 주체 · 구현됨: 사용자, 에이전트 실행(Provider·역할), 스킬, 도구, 호스트(앱), 승인·응답 대기 중 하나.
-- Time Axis / 시간축 · 구현됨: 범위 안 모든 항목에 시작 시각이 있을 때 쓰는 축. 하나라도 없으면 Order Axis(순서축)로 그리고 시각이 없는 항목 수를 적는다. 순서축의 막대 길이는 시간이 아니다.
-- Response Span / 응답 구간 · 구현됨(계산값): 사용자 요청 시각부터 다음 요청 전 마지막 기록까지. 실제 처리 시간과 다를 수 있어 점선으로 그린다.
-- Span / 실행 구간 · 구현됨: 시작·종료 또는 진행 상태를 가진 개별 작업 구간. 제공되지 않은 종료 시각을 임의로 채우지 않는다. 앱 실행에서는 Provider 식별자와 호스트 수신 시각으로 연결한다. 수신 시간 차와 실제 도구 실행 시간은 다르다.
-- Overview Strip / 개요 띠 · 구현됨: 타임라인 위의 작은 전체 그림. 보는 구간의 8배 범위를 보여 주고, 안의 박스가 지금 보는 구간이다. 박스는 끌어서 옮기고, 양 끝으로 넓이를 바꾸고, 빈 곳을 끌면 그 구간으로 확대한다. 일부만 보여 줄 때는 맨 위 가는 줄이 전체 중 위치를 표시한다.
-- Zoom Path / 확대 경로 · 구현됨: "전체 › 17s › 5.3s"처럼 끌어서 확대해 온 단계. 누르면 그 단계로 돌아가고 Esc는 한 단계 위로 간다. 시간 범위만 바꾸며 범위(사용자 요청·Run) 선택과 다르다.
-- Tick Unit / 눈금 단위 · 구현됨: 가로축 한 칸이 나타내는 시간. 단위를 고르면 한 칸이 그 시간이 되도록 보는 구간을 바꾼다. 순서축에는 없다.
-- Provenance / 관측 출처 · 구현됨: 직접 관측한 사실, 근거로 계산한 값, 확인 불가를 구분하는 정보. 모의 시안의 OBSERVED는 모의 fixture 내 의미이며 실제 실행 증거가 아니다.
+- Swimlane / 주체별 타임라인: time (or record order) across, lanes down. CLI history and app runs use the same view; the range is one user request, one run, or all.
+- Lane / 레인: one actor and kind per row, such as "사용자 · 요청" or "Codex · 도구". Overlapping items drop to a new row.
+- Actor / 주체: the user, an agent run (Provider and role), a skill, a tool, the host app, or waiting for approval or an answer.
+- Time Axis / 시간축 and Order Axis / 순서축: time is used only when every item in range has a start time; otherwise order, with the count of untimed items. Bar length on the order axis is not time.
+- Span / 실행 구간: one piece of work with a start and an end or progress state. A missing end stays missing; an end before its start is treated as missing and flagged with "!". Host received time is not tool run time.
+- Response Span / 응답 구간: from a user request to the last record before the next request. It is computed, so it is drawn dashed.
+- Overview Strip / 개요 띠: a small map above the timeline showing 8 times the visible range; drag its box to move, its edges to resize, or empty space to zoom.
+- Zoom Path / 확대 경로: the zoom steps, such as "전체 › 17s › 5.3s". Click a step to go back; Esc goes up one. It changes only the time range.
+- Tick Unit / 눈금 단위: the time one tick covers; choosing one resizes the visible range. Not on the order axis.
+- Provenance / 관측 출처: whether a value was observed, derived or unknown. OBSERVED in a design preview is fixture data, not run evidence.
 
-## 여러 대화 관리 — 제안
+## Memory
 
-- Session Group / 대화 묶음 · 제안: 함께 볼 App Session의 참조와 배열을 모은 개인 화면 구성. 여러 프로젝트를 포함할 수 있다. Workspace, Task, Run과 다르다.
-- Group Tab / 묶음 탭 · 제안: 대화 묶음을 여는 상단 탭. 탭 전환은 새 실행이나 취소가 아니다.
-- Pane / 분할 창 · 제안: 대화·문서·관측 화면을 표시하는 자리. 기본 닫기는 화면에서 분리이며 대화 삭제·실행 중단과 구분한다.
-- Unseen Completion / 미확인 완료 · 제안: 실행이 완료됐지만 사용자가 결과를 아직 확인하지 않은 표시 상태. idle만으로 완료를 판정하지 않는다.
-- Navigation Alias / 탐색 별칭 · 제안: 프로젝트·날짜 그룹·대화를 화면에서 부르는 사용자 지정 이름. 실제 디렉터리·날짜 기준·원본 대화 ID를 변경하지 않는다.
-- Local Dictation / 로컬 받아쓰기 · 제안: 로컬 STT로 음성을 텍스트로 바꿔 기존 입력 경로에 연결하는 기능. Provider 모델 추론까지 오프라인으로 만든다는 뜻은 아니다.
-
-동일 프로젝트 동시 실행 차단은 현재 Brash의 정책이며 CLI나 Electron의 기술적 한계가 아니다. Electron을 유지하고 실제 다중 대화 부하 측정 이후 병목에 근거해 기술 변경을 판단한다. 구현 언어 변경은 같은 파일에 대한 수정 충돌을 자동으로 해결하지 않는다.
-
-## 제품 핵심과 개선 루프
-
-- Harness-controlled Execution / 하네스가 관리하는 실행 · 제안: 입력 문맥·권한·완료 기준·검증·기록 처리를 명시하고 관찰 가능한 계약으로 강제하는 실행. 모델 출력 전체의 결정론을 보장하는 말이 아니다.
-- Global Glossary / 사용자 글로벌 용어집 · 구현됨: 여러 프로젝트에서 재사용하는 사용자 용어 정의. 메모리 화면에서 글로벌/프로젝트 용어를 명시적으로 저장한다. 동명인 프로젝트별 다른 뜻은 별도 범위로 두며 자동 덮어쓰기하지 않는다. 스킬 기록 자동 수집은 제안이다.
-- Learning Episode / 작업에 연결된 학습 · 제안: 특정 용어·실패·문서에서 시작해 설명·예제·이해 확인을 이어가는 단위. 학습 진도와 기술 사실 검증 상태는 다르다.
-- Feedback Application / 피드백 적용 · 제안: 대상과 범위가 있는 사용자 의견을 후속 실행에 전달하고 적용 근거를 연결하는 것. 피드백 저장과 문맥 포함은 구현됨이고, 실제 적용 확인과 효과 측정은 제안이다.
-- Self-improving Harness / 개선되는 하네스 · 제안: 사용자 피드백과 검증 근거로 작업 기준·문맥·검증 절차를 버전 있게 갱신하는 구조. 모델 가중치 재학습이나 효과가 자동 보장되는 강화학습을 뜻하지 않는다.
+- Global Glossary / 글로벌 용어집: user terms reused across projects, saved explicitly in Memory. A project-specific meaning is a separate project-scoped entry and never overwrites the global one. Collecting terms from skills automatically is proposed.
