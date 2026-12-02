@@ -21,7 +21,8 @@
     "desktop:build": "node scripts/build-desktop.mjs",
     "desktop:start": "npm run desktop:build && node scripts/start-desktop.mjs",
     "desktop:install": "node node_modules/electron/install.js",
-    "desktop:demo": "npm run desktop:build && node scripts/start-desktop.mjs --demo"
+    "desktop:demo": "npm run desktop:build && node scripts/start-desktop.mjs --demo",
+    "desktop:package": "npm run desktop:build && node scripts/package-desktop.mjs"
   },
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "0.3.334",
