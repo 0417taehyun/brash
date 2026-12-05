@@ -13,6 +13,7 @@ import { Icon } from '@astryxdesign/core/Icon';
 import { parseA2uiText } from '../contracts/a2ui.js';
 import type { A2uiComponent, A2uiReference, A2uiSurface } from '../contracts/a2ui.js';
 import type { DesktopBridge, Run } from '../contracts/desktop.js';
+import type { PermissionMode } from '../contracts/composer.js';
 import { markdownPlugins } from './markdown-plugins.js';
 
 type Flow = Extract<A2uiComponent, { component: 'FlowDiagram' }>;
@@ -344,11 +345,14 @@ export function A2uiReply({
   sessionId,
   bridge,
   canSend,
+  permissionMode,
 }: {
   run: Run;
   sessionId: string;
   bridge: DesktopBridge;
   canSend: boolean;
+  // The conversation's current composer choice; '' follows the user's settings.
+  permissionMode: PermissionMode | '';
 }) {
   useLocale();
   const final = !['running', 'waiting', 'stopping'].includes(run.status);
@@ -390,6 +394,8 @@ export function A2uiReply({
                 provider: run.provider,
                 ...(run.model === undefined ? {} : { model: run.model }),
                 ...(run.effort === undefined ? {} : { effort: run.effort }),
+                ...(run.provider === 'claude' && permissionMode ? { permissionMode } : {}),
+                fromCard: true,
               });
             }}
           />

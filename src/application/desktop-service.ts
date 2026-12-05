@@ -508,7 +508,8 @@ export class DesktopService {
       );
     let selectedSkill: SelectedSkill | undefined;
     if (input.skillId !== undefined) {
-      if (uiAction) throw new Error('도식 질문과 스킬 실행을 함께 요청할 수 없습니다.');
+      if (uiAction || input.fromCard)
+        throw new Error('도식 질문이나 선택 카드 답과 스킬 실행을 함께 요청할 수 없습니다.');
       selectedSkill = this.dependencies.skills.resolve(provider, s.workspacePath, input.skillId);
       if (
         !text.startsWith(`/${selectedSkill.name}`) ||
@@ -519,7 +520,7 @@ export class DesktopService {
         ...selectedSkill,
         arguments: text.slice(selectedSkill.name.length + 1).trimStart(),
       };
-    } else if (!uiAction && provider === 'claude') {
+    } else if (!uiAction && !input.fromCard && provider === 'claude') {
       // A typed command runs natively, as in the CLI; Claude Code rejects names it does not know.
       const typed = /^\/([a-zA-Z0-9_][a-zA-Z0-9_:.-]*)(?:\s+([\s\S]*))?$/.exec(text.trim());
       if (typed?.[1])

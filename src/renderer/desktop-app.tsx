@@ -304,7 +304,9 @@ function RunMessage({
   sessionId,
   canSend,
   canRetry,
+  permissionMode,
 }: {
+  permissionMode: ComposerSelection['permissionMode'];
   run: Run;
   bridge: DesktopBridge;
   newerWork: boolean;
@@ -339,7 +341,13 @@ function RunMessage({
             </Text>
           )}
           {run.text ? (
-            <A2uiReply run={run} sessionId={sessionId} bridge={bridge} canSend={canSend} />
+            <A2uiReply
+              run={run}
+              sessionId={sessionId}
+              bridge={bridge}
+              canSend={canSend}
+              permissionMode={permissionMode}
+            />
           ) : (
             <Text>
               {run.status === 'failed'
@@ -927,6 +935,7 @@ export default function DesktopApp() {
                   run={run}
                   bridge={bridge}
                   sessionId={session.id}
+                  permissionMode={selection.permissionMode}
                   canRetry={
                     !activeRun &&
                     !busy &&

@@ -426,6 +426,18 @@ test('typed Claude commands run natively and permission modes reach only Claude 
   await settled(service);
   assert.equal(calls[1].selectedSkill, undefined);
   assert.equal(calls[1].permissionMode, undefined, 'no choice: the runner reads the settings');
+  // A choice card reply keeps the conversation's mode and is never run as a command.
+  service.send({
+    sessionId: id,
+    text: '/deploy prod',
+    attachmentIds: [],
+    permissionMode: 'plan',
+    fromCard: true,
+  });
+  await settled(service);
+  assert.equal(calls[2].selectedSkill, undefined);
+  assert.equal(calls[2].permissionMode, 'plan');
+  assert.equal(calls[2].prompt, '/deploy prod');
   const codex = await service.create('codex');
   assert.throws(
     () =>
@@ -434,9 +446,9 @@ test('typed Claude commands run natively and permission modes reach only Claude 
   );
   service.send({ sessionId: codex, text: '/review-fixture now', attachmentIds: [] });
   await settled(service);
-  assert.equal(calls[2].provider, 'codex');
-  assert.equal(calls[2].selectedSkill, undefined);
-  assert.equal(calls[2].prompt, '/review-fixture now');
+  assert.equal(calls[3].provider, 'codex');
+  assert.equal(calls[3].selectedSkill, undefined);
+  assert.equal(calls[3].prompt, '/review-fixture now');
 });
 
 test('Provider handoff prepares editable excerpts without execution and preserves the native source', async (t) => {

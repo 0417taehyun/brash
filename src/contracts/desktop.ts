@@ -124,6 +124,8 @@ export type SendInput = {
   attachmentIds: string[];
   a2ui?: A2uiReference & { runId: string };
   retryRunId?: string;
+  // Sent by a choice card: plain text, never a command.
+  fromCard?: true;
 };
 export type DesktopBridge = MemoryBridge &
   HandoffBridge & {
@@ -181,6 +183,7 @@ export function parseSend(value: unknown): SendInput {
   if (value.retryRunId !== undefined && value.attachmentIds.length)
     throw new Error('Retry cannot add attachments');
   if (value.a2ui !== undefined && !isRecord(value.a2ui)) throw new Error('Invalid A2UI action');
+  if (value.fromCard !== undefined && value.fromCard !== true) throw new Error('Invalid message');
   const reference = isRecord(value.a2ui)
     ? {
         runId: requireString(value.a2ui.runId, 'runId', 100),
@@ -198,6 +201,7 @@ export function parseSend(value: unknown): SendInput {
       ? { permissionMode: requirePermissionMode(value.permissionMode) }
       : {}),
     ...(reference ? { a2ui: reference } : {}),
+    ...(value.fromCard === true ? { fromCard: true } : {}),
     ...(value.retryRunId !== undefined
       ? { retryRunId: requireString(value.retryRunId, 'retryRunId', 100) }
       : {}),
