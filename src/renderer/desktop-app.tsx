@@ -948,6 +948,21 @@ export default function DesktopApp() {
               </VStack>
             );
           })}
+          {session.nativeSession && nativeTimeline.status === 'error' && (
+            <Text role="alert">
+              {t(
+                'CLI 기록을 새로 읽지 못했습니다. 마지막으로 읽은 내용을 보여 줍니다.',
+                'Could not read the CLI record again. Showing what was last read.',
+              )}{' '}
+              {t('앱·CLI 메시지:', 'App/CLI message:')} {nativeTimeline.error}
+            </Text>
+          )}
+          {session.nativeSession &&
+            nativeTimeline.notices.map((notice) => (
+              <Text key={notice} type="supporting">
+                {t('원본 안내:', 'Source note:')} {notice}
+              </Text>
+            ))}
           {session.artifacts.length > 0 && !activeRun && (
             <HStack gap={3} wrap="wrap">
               <Button
