@@ -108,29 +108,24 @@ if(m.method==='skills/list')process.stdout.write(JSON.stringify({id:m.id,result:
   ]);
 });
 
-test('explicit Claude native slash preserves protected context and host tool approvals', async (t) => {
+test('Claude command runs load CLI settings and send every open ask to host approval', async (t) => {
   const sdk = `
 import assert from 'node:assert/strict';
 export function query({prompt,options}) {
- assert.deepEqual(options.skills,['fixture']);
- assert.equal(options.tools.includes('Skill'),true);
- assert.equal(options.verbatimPrompts,false);
+ assert.deepEqual(options.settingSources,['user','project','local']);
+ for (const key of ['tools','disallowedTools','skills','strictMcpConfig','mcpServers','maxTurns','settings','managedSettings','extraArgs','verbatimPrompts','allowDangerouslySkipPermissions'])
+   assert.equal(options[key],undefined,key);
+ assert.equal(options.permissionMode,'default');
+ assert.equal(options.permissionPrompts,'host');
+ assert.equal(options.systemPrompt.preset,'claude_code');
  assert.match(options.systemPrompt.append,/protected app context/);
  assert.equal(options.systemPrompt.snapshot,false);
- assert.equal(options.settings.disableAllHooks,true);
- assert.equal(options.managedSettings.disableSkillShellExecution,true);
- assert.equal(options.strictMcpConfig,true);
- assert.deepEqual(options.mcpServers,{});
- assert.deepEqual(options.settingSources,['user','project']);
- assert.equal(options.disallowedTools.includes('Bash'),true);
- assert.equal(options.extraArgs['safe-mode'],undefined);
  return {async supportedCommands(){return [{name:'fixture',builtin:false}]},async *[Symbol.asyncIterator](){
    const {value:message}=await prompt.next();
    assert.equal(message.message.content[0].text,'/fixture requested work');
    const permission={signal:new AbortController().signal};
    assert.equal((await options.canUseTool('Skill',{skill:'fixture'},permission)).behavior,'allow');
-   assert.equal((await options.canUseTool('Skill',{skill:'unselected'},permission)).behavior,'deny');
-   assert.equal((await options.canUseTool('Bash',{command:'must not run'},permission)).behavior,'deny');
+   assert.equal((await options.canUseTool('Bash',{command:'npm test'},{...permission,title:'Claude wants to run npm test'})).behavior,'allow');
    assert.equal((await options.canUseTool('Write',{file_path:'fixture.txt'},permission)).behavior,'deny');
    yield {type:'assistant',message:{content:[{type:'tool_use',id:'skill-call',name:'Skill',input:{skill:'fixture'}}]}};
    yield {type:'user',message:{content:[{type:'tool_result',tool_use_id:'skill-call',is_error:false,content:'Skill loaded'}]}};
@@ -141,24 +136,31 @@ export function query({prompt,options}) {
     dir,
     module: { runClaude },
   } = await fixture(t, sdk);
-  let approval = 0;
+  const requests = [];
   const result = await runClaude({
     provider: 'claude',
     executable: '/not-spawned',
     cwd: dir,
     prompt: 'protected app context',
     selectedSkill: { name: 'fixture', arguments: 'requested work' },
+    permissionMode: 'default',
     attachments: [],
     readOnly: false,
     signal: new AbortController().signal,
     onEvent: () => {},
     interact: async (request) => {
-      approval++;
-      return { requestId: request.id, decision: 'deny' };
+      requests.push(request);
+      return { requestId: request.id, decision: request.title.endsWith('Bash') ? 'allow' : 'deny' };
     },
   });
   assert.equal(result.status, 'completed');
-  assert.equal(approval, 1);
+  assert.deepEqual(
+    requests.map((request) => request.title),
+    ['Claude Code · Bash', 'Claude Code · Write'],
+  );
+  assert.match(requests[0].detail, /Claude wants to run npm test/);
+  assert.match(requests[0].detail, /command: npm test/);
+  assert.match(requests[1].detail, /file_path: fixture\.txt/);
 });
 
 test('Codex selected skill is a native typed turn input, with no arbitrary path supplied by the renderer', async (t) => {
@@ -208,13 +210,13 @@ if(m.method==='turn/start'){fs.writeFileSync('turn.json',JSON.stringify(m.params
   });
 });
 
-test('Claude rejects a stale or builtin selected command before releasing its native prompt', async (t) => {
+test('Claude rejects an unknown command before releasing its native prompt', async (t) => {
   const {
     dir,
     module: { runClaude },
   } = await fixture(
     t,
-    `export function query(){return {async supportedCommands(){return [{name:'fixture',builtin:true}]},async *[Symbol.asyncIterator](){throw new Error('must not submit prompt')},close(){},async interrupt(){}}}`,
+    `export function query(){return {async supportedCommands(){return [{name:'other',builtin:true}]},async *[Symbol.asyncIterator](){throw new Error('must not submit prompt')},close(){},async interrupt(){}}}`,
   );
   await assert.rejects(
     runClaude({
@@ -223,6 +225,7 @@ test('Claude rejects a stale or builtin selected command before releasing its na
       cwd: dir,
       prompt: 'request',
       selectedSkill: { name: 'fixture' },
+      permissionMode: 'default',
       attachments: [],
       readOnly: false,
       signal: new AbortController().signal,
@@ -250,6 +253,7 @@ test('Claude native command execution errors remain failed runs', async (t) => {
       cwd: dir,
       prompt: 'request',
       selectedSkill: { name: 'fixture' },
+      permissionMode: 'default',
       attachments: [],
       readOnly: false,
       signal: new AbortController().signal,

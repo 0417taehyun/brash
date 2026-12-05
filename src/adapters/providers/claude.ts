@@ -1,15 +1,86 @@
 import { query } from '@anthropic-ai/claude-agent-sdk';
-import type { SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
+import type { PermissionMode, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
 import type { ChildProcessWithoutNullStreams } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import type { ProviderRunner } from '../../application/provider.js';
+import { isRecord } from '../../contracts/desktop.js';
 import { questions, usage, attachmentPrompt } from './protocol.js';
 import { spawnGroup, closeGroup } from './process.js';
+
+const sdkModes: PermissionMode[] = [
+  'default',
+  'acceptEdits',
+  'bypassPermissions',
+  'plan',
+  'dontAsk',
+  'auto',
+];
+// The CLI's starting mode: `permissions.defaultMode` from local, project, then user settings, else `default`.
+// shortcut: managed policy settings are not read; read them if an organisation sets a default mode there.
+export async function claudePermissionDefault(cwd: string): Promise<PermissionMode> {
+  const config = process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude');
+  for (const file of [
+    join(cwd, '.claude', 'settings.local.json'),
+    join(cwd, '.claude', 'settings.json'),
+    join(config, 'settings.json'),
+  ]) {
+    let settings: unknown;
+    try {
+      settings = JSON.parse(await readFile(file, 'utf8'));
+    } catch {
+      continue; // A missing or broken file sets no mode; the CLI reports broken settings itself.
+    }
+    const permissions = isRecord(settings) ? settings.permissions : undefined;
+    const value = isRecord(permissions) ? permissions.defaultMode : undefined;
+    const mode = sdkModes.find((item) => item === value);
+    if (mode) return mode;
+  }
+  return 'default';
+}
+
+const detailFields = [
+  'command',
+  'description',
+  'file_path',
+  'notebook_path',
+  'path',
+  'url',
+  'query',
+  'pattern',
+  'skill',
+  'plan',
+  'old_string',
+  'new_string',
+  'content',
+];
+function approvalDetail(
+  toolInput: Record<string, unknown>,
+  options: { title?: string; decisionReason?: string; blockedPath?: string },
+): string {
+  const fields = detailFields.flatMap((key) => {
+    const value = toolInput[key];
+    return typeof value === 'string' && value.trim() ? [`${key}: ${value.slice(0, 4000)}`] : [];
+  });
+  return [
+    options.title ?? '',
+    options.decisionReason ? `reason: ${options.decisionReason}` : '',
+    options.blockedPath ? `blocked path: ${options.blockedPath}` : '',
+    ...(fields.length ? fields : [JSON.stringify(toolInput).slice(0, 4000)]),
+  ]
+    .filter(Boolean)
+    .join('\n')
+    .slice(0, 12000);
+}
 
 export const runClaude: ProviderRunner = async (input) => {
   if (input.selectedSkill && !/^[a-zA-Z0-9_][a-zA-Z0-9_:.-]*$/.test(input.selectedSkill.name))
     throw new Error('Invalid selected Claude skill');
+  // Reviews and diagram explanations keep Brash's limits; implementation runs act as the CLI does.
+  const restricted = input.readOnly || input.explanationOnly === true;
+  if (restricted && input.selectedSkill) throw new Error('Restricted runs cannot run a skill');
   const effort = input.effort;
   if (
     effort !== undefined &&
@@ -73,6 +144,9 @@ export const runClaude: ProviderRunner = async (input) => {
   const nativeTime = (value: string | undefined) =>
     value && Number.isFinite(Date.parse(value)) ? value : null;
   let confirmedSession = input.resumeSessionId === undefined;
+  const permissionMode = restricted
+    ? 'default'
+    : (input.permissionMode ?? (await claudePermissionDefault(input.cwd)));
   const stream = query({
     prompt: prompt(),
     options: {
@@ -80,64 +154,43 @@ export const runClaude: ProviderRunner = async (input) => {
       ...(input.model ? { model: input.model } : {}),
       ...(effort ? { effort } : {}),
       pathToClaudeCodeExecutable: input.executable,
-      settingSources: input.selectedSkill ? ['user', 'project'] : [],
-      ...(input.selectedSkill
-        ? {
-            skills: [input.selectedSkill.name],
-            disallowedTools: ['Bash', 'PowerShell', 'Agent', 'WebFetch', 'WebSearch'],
-          }
-        : {}),
-      strictMcpConfig: true,
-      mcpServers: {},
       persistSession: input.resumeSessionId !== undefined,
       ...(input.resumeSessionId ? { resume: input.resumeSessionId, forkSession: false } : {}),
-      tools: input.explanationOnly
-        ? []
-        : input.readOnly
-          ? ['Read', 'Glob', 'Grep']
-          : [
-              'Read',
-              'Glob',
-              'Grep',
-              'Write',
-              'Edit',
-              'AskUserQuestion',
-              ...(input.selectedSkill ? ['Skill'] : []),
-            ],
-      permissionMode: 'default',
+      permissionMode,
+      ...(permissionMode === 'bypassPermissions' ? { allowDangerouslySkipPermissions: true } : {}),
       permissionPrompts: 'host',
       includePartialMessages: true,
-      maxTurns: 15,
       abortController: controller,
-      verbatimPrompts: input.selectedSkill === undefined,
-      ...(input.selectedSkill
+      ...(restricted
         ? {
-            systemPrompt: {
-              type: 'preset' as const,
-              preset: 'claude_code' as const,
-              snapshot: false,
-              append: attachmentPrompt(input.prompt, input.attachments),
-            },
-          }
-        : {}),
-      extraArgs: input.selectedSkill ? {} : { 'safe-mode': null, 'disable-slash-commands': null },
-      ...(input.selectedSkill
-        ? {
-            managedSettings: {
-              disableCommandPluginSources: true,
+            settingSources: [],
+            strictMcpConfig: true,
+            mcpServers: {},
+            tools: input.explanationOnly ? [] : ['Read', 'Glob', 'Grep'],
+            maxTurns: 15,
+            verbatimPrompts: true,
+            extraArgs: { 'safe-mode': null, 'disable-slash-commands': null },
+            settings: {
+              disableAllHooks: true,
               disableSkillShellExecution: true,
+              permissions: {
+                blockReadsOutsideWorkingDirectories: true,
+                blockWritesOutsideWorkingDirectories: true,
+                ask: ['Write', 'Edit'],
+              },
             },
           }
-        : {}),
-      settings: {
-        disableAllHooks: true,
-        disableSkillShellExecution: true,
-        permissions: {
-          blockReadsOutsideWorkingDirectories: true,
-          blockWritesOutsideWorkingDirectories: true,
-          ask: ['Write', 'Edit'],
-        },
-      },
+        : {
+            settingSources: ['user', 'project', 'local'],
+            systemPrompt: input.selectedSkill
+              ? {
+                  type: 'preset',
+                  preset: 'claude_code',
+                  snapshot: false,
+                  append: attachmentPrompt(input.prompt, input.attachments),
+                }
+              : { type: 'preset', preset: 'claude_code' },
+          }),
       spawnClaudeCodeProcess: (options) => {
         child = spawnGroup(options.command, options.args, {
           cwd: options.cwd ?? input.cwd,
@@ -153,17 +206,18 @@ export const runClaude: ProviderRunner = async (input) => {
           return { behavior: 'deny', message: 'Diagram explanations cannot use tools.' };
         if (input.signal.aborted || options.signal.aborted)
           return { behavior: 'deny', message: 'Run cancelled.' };
-        if (toolName === 'Skill') {
-          if (input.selectedSkill && toolInput.skill === input.selectedSkill.name)
-            return { behavior: 'allow', updatedInput: toolInput };
-          return { behavior: 'deny', message: 'Only the explicitly selected skill may run.' };
-        }
         if (input.readOnly && !['Read', 'Glob', 'Grep'].includes(toolName))
           return {
             behavior: 'deny',
             message: 'Read-only reviewer cannot modify files or execute commands.',
           };
-        if (['Read', 'Glob', 'Grep'].includes(toolName))
+        if (input.readOnly) return { behavior: 'allow', updatedInput: toolInput };
+        // The user typed or picked this command, as in the CLI.
+        if (
+          toolName === 'Skill' &&
+          input.selectedSkill &&
+          toolInput.skill === input.selectedSkill.name
+        )
           return { behavior: 'allow', updatedInput: toolInput };
         const id = randomUUID();
         if (toolName === 'AskUserQuestion') {
@@ -188,21 +242,18 @@ export const runClaude: ProviderRunner = async (input) => {
             },
           };
         }
-        if (toolName !== 'Write' && toolName !== 'Edit')
-          return { behavior: 'deny', message: 'Unsupported tool. No permission granted.' };
-        const path =
-          typeof toolInput.file_path === 'string' ? toolInput.file_path : '현재 프로젝트 파일';
+        // Every other ask the user's settings leave open comes to the host approval.
         const answer = await input.interact({
           id,
           kind: 'approval',
           title: `Claude Code · ${toolName}`,
-          detail: path,
+          detail: approvalDetail(toolInput, options),
         });
         return answer.decision === 'allow' && !input.signal.aborted
           ? { behavior: 'allow', updatedInput: toolInput }
           : {
               behavior: 'deny',
-              message: 'The user declined this file change. Do not retry the same change.',
+              message: 'The user declined this tool request. Do not retry the same request.',
             };
       },
     },
@@ -217,21 +268,16 @@ export const runClaude: ProviderRunner = async (input) => {
     stopTimer = setTimeout(() => controller.abort(), 1200);
   };
   input.signal.addEventListener('abort', abort, { once: true });
-  const timeout = setTimeout(
-    () => controller.abort(new Error('Claude run timed out after 10 minutes')),
-    600000,
-  );
+  const timeout = restricted
+    ? setTimeout(() => controller.abort(new Error('Claude run timed out after 10 minutes')), 600000)
+    : undefined;
   try {
     if (input.signal.aborted) abort();
     if (input.selectedSkill) {
       const commands = await stream.supportedCommands();
-      if (
-        !commands.some(
-          (command) => command.name === input.selectedSkill?.name && command.builtin !== true,
-        )
-      )
+      if (!commands.some((command) => command.name === input.selectedSkill?.name))
         throw new Error(
-          '선택한 Claude 스킬을 현재 세션에서 찾을 수 없습니다. 목록을 새로 읽어주세요.',
+          `/${input.selectedSkill.name} 명령을 현재 세션에서 찾을 수 없습니다. 이름을 확인하거나 목록을 새로 읽어주세요.`,
         );
       releasePrompt();
       input.onEvent({
@@ -240,6 +286,8 @@ export const runClaude: ProviderRunner = async (input) => {
       });
     }
     for await (const event of stream) {
+      if (event.type === 'system' && event.subtype === 'init')
+        input.onEvent({ type: 'tool', label: `Claude Code · 권한 모드 ${event.permissionMode}` });
       if (
         input.resumeSessionId &&
         ((event.type === 'system' && event.subtype === 'init') || event.type === 'result')

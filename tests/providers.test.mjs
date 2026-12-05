@@ -51,6 +51,7 @@ function input(executable, cwd, overrides = {}) {
     prompt: 'fixture',
     attachments: [],
     readOnly: false,
+    permissionMode: 'default',
     signal: new AbortController().signal,
     onEvent: () => {},
     interact: () => {
@@ -341,4 +342,111 @@ test('Claude native resume preserves session identity and persistence without a 
         await rm(dir, { recursive: true, force: true });
       }
     });
+});
+
+async function recordingClaude(dir) {
+  const bundle = path.join(dir, 'claude-recording.mjs');
+  await build({
+    entryPoints: ['src/adapters/providers/claude.ts'],
+    bundle: true,
+    platform: 'node',
+    format: 'esm',
+    outfile: bundle,
+    plugins: [
+      {
+        name: 'recording-claude-sdk',
+        setup(build) {
+          build.onResolve({ filter: /^@anthropic-ai\/claude-agent-sdk$/ }, () => ({
+            path: 'sdk',
+            namespace: 'fixture',
+          }));
+          build.onLoad({ filter: /.*/, namespace: 'fixture' }, () => ({
+            contents: `
+              export function query({prompt, options}) {
+                return {
+                  async *[Symbol.asyncIterator]() {
+                    const {value} = await prompt.next();
+                    const bash = await options.canUseTool('Bash', {command: 'git commit'}, {signal: new AbortController().signal});
+                    globalThis.claudeCalls.push({options, text: value.message.content[0].text, bash: bash.behavior});
+                    yield {type: 'result', subtype: 'success', usage: {}, result: 'ok'};
+                  },
+                  close() {},
+                  async interrupt() {},
+                };
+              }
+            `,
+          }));
+        },
+      },
+    ],
+  });
+  return import(pathToFileURL(bundle).href);
+}
+test('Claude implementation runs follow CLI settings while reviews stay read-only', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'brash-claude-settings-'));
+  const previous = process.env.CLAUDE_CONFIG_DIR;
+  try {
+    const { runClaude, claudePermissionDefault } = await recordingClaude(dir);
+    const calls = (globalThis.claudeCalls = []);
+    process.env.CLAUDE_CONFIG_DIR = path.join(dir, 'user');
+    const project = path.join(dir, 'project');
+    await mkdir(path.join(project, '.claude'), { recursive: true });
+    await mkdir(process.env.CLAUDE_CONFIG_DIR);
+    assert.equal(await claudePermissionDefault(project), 'default', 'no settings: CLI default');
+    await writeFile(
+      path.join(process.env.CLAUDE_CONFIG_DIR, 'settings.json'),
+      '{"permissions":{"defaultMode":"plan"}}',
+    );
+    assert.equal(await claudePermissionDefault(project), 'plan');
+    await writeFile(
+      path.join(project, '.claude', 'settings.json'),
+      '{"permissions":{"defaultMode":"acceptEdits"}}',
+    );
+    assert.equal(await claudePermissionDefault(project), 'acceptEdits', 'project beats user');
+    await writeFile(path.join(project, '.claude', 'settings.local.json'), '{broken');
+    assert.equal(await claudePermissionDefault(project), 'acceptEdits', 'broken file sets nothing');
+
+    const approvals = [];
+    const base = input('/not-executed', project, {
+      provider: 'claude',
+      prompt: 'app context\nUSER: commit it',
+      interact: async (request) => {
+        approvals.push(request.detail);
+        return { requestId: request.id, decision: 'allow' };
+      },
+    });
+    delete base.permissionMode;
+    await runClaude(base);
+    await runClaude({ ...base, permissionMode: 'bypassPermissions' });
+    await runClaude({ ...base, readOnly: true });
+    const [implement, bypass, review] = calls;
+    assert.deepEqual(implement.options.settingSources, ['user', 'project', 'local']);
+    assert.equal(implement.options.permissionMode, 'acceptEdits');
+    assert.deepEqual(implement.options.systemPrompt, { type: 'preset', preset: 'claude_code' });
+    for (const key of [
+      'tools',
+      'disallowedTools',
+      'strictMcpConfig',
+      'mcpServers',
+      'maxTurns',
+      'settings',
+      'extraArgs',
+      'verbatimPrompts',
+      'allowDangerouslySkipPermissions',
+    ])
+      assert.equal(implement.options[key], undefined, key);
+    assert.equal(implement.text, 'app context\nUSER: commit it');
+    assert.equal(implement.bash, 'allow');
+    assert.equal(bypass.options.permissionMode, 'bypassPermissions');
+    assert.equal(bypass.options.allowDangerouslySkipPermissions, true);
+    assert.deepEqual(approvals, ['command: git commit', 'command: git commit']);
+    assert.deepEqual(review.options.settingSources, []);
+    assert.deepEqual(review.options.tools, ['Read', 'Glob', 'Grep']);
+    assert.equal(review.options.permissionMode, 'default');
+    assert.equal(review.bash, 'deny');
+  } finally {
+    if (previous === undefined) delete process.env.CLAUDE_CONFIG_DIR;
+    else process.env.CLAUDE_CONFIG_DIR = previous;
+    await rm(dir, { recursive: true, force: true });
+  }
 });

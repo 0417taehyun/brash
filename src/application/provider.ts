@@ -7,6 +7,7 @@ import type {
   ObservationPhase,
   UsageScope,
 } from '../contracts/desktop.js';
+import type { PermissionMode } from '../contracts/composer.js';
 export type ProviderEvent =
   | { type: 'text'; text: string }
   | { type: 'replaceText'; text: string }
@@ -35,6 +36,8 @@ export type ProviderInput = {
   model?: string;
   effort?: string;
   selectedSkill?: SelectedSkill;
+  // Claude only; omitted means the user's settings decide.
+  permissionMode?: PermissionMode;
   signal: AbortSignal;
   onEvent: (event: ProviderEvent) => void;
   interact: (request: Interaction) => Promise<InteractionAnswer>;

@@ -258,10 +258,7 @@ export function createSkillCatalog() {
       generations.set(key, generation);
       const result =
         provider === 'claude'
-          ? {
-              skills: await loadClaude(executable, cwd, register),
-              notices: ['Claude 스킬의 인라인 셸 실행은 비활성화되어 동적 셸 내용은 생략됩니다.'],
-            }
+          ? { skills: await loadClaude(executable, cwd, register), notices: [] }
           : await loadCodex(executable, cwd, register);
       if (closed) throw new Error('스킬 조회가 종료되었습니다.');
       if (generations.get(key) !== generation)

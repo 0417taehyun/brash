@@ -634,10 +634,17 @@ export class DesktopService {
   ) {
     const p: Pending = { sessionId: s.id, run: r, controller: new AbortController(), answer: null };
     this.pending.set(r.id, p);
-    const timeout = setTimeout(() => {
-      r.error = '실행 시간 제한(10분)에 도달했습니다.';
-      this.cancel(r.id);
-    }, 600000);
+    const explanationOnly = s.messages.some(
+      (message) => message.runId === r.id && message.uiAction !== undefined,
+    );
+    const readOnly = r.role === 'review' || explanationOnly;
+    // Implementation runs have no time limit, as in the CLI; the user stops them.
+    const timeout = readOnly
+      ? setTimeout(() => {
+          r.error = '실행 시간 제한(10분)에 도달했습니다.';
+          this.cancel(r.id);
+        }, 600000)
+      : undefined;
     try {
       this.store.record(s.id, {
         type: 'run.started',
@@ -671,12 +678,8 @@ export class DesktopService {
         cwd,
         prompt,
         attachments,
-        readOnly:
-          r.role === 'review' ||
-          s.messages.some((message) => message.runId === r.id && message.uiAction !== undefined),
-        explanationOnly: s.messages.some(
-          (message) => message.runId === r.id && message.uiAction !== undefined,
-        ),
+        readOnly,
+        explanationOnly,
         signal: p.controller.signal,
         onEvent: (event) => {
           if (event.type === 'text') r.text += event.text;

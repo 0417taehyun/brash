@@ -13,6 +13,7 @@ const base = (provider, events) => ({
   prompt: 'fixture',
   attachments: [],
   readOnly: false,
+  permissionMode: 'default',
   signal: new AbortController().signal,
   interact: async () => {
     throw new Error('unexpected interaction');

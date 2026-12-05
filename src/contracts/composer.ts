@@ -12,6 +12,13 @@ function requireString(value: unknown, label: string, max: number): string {
   return value;
 }
 
+// The Claude Code permission modes a user may pick per conversation.
+export const permissionModes = ['default', 'acceptEdits', 'plan', 'bypassPermissions'] as const;
+export type PermissionMode = (typeof permissionModes)[number];
+export function isPermissionMode(value: unknown): value is PermissionMode {
+  return permissionModes.some((mode) => mode === value);
+}
+
 export type ModelOption = {
   id: string;
   label: string;
