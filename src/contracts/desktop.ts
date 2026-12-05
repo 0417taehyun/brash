@@ -1,5 +1,5 @@
 import { isHandoffProvenance } from './handoff.js';
-import type { HandoffBridge, HandoffProvenance } from './handoff.js';
+import type { HandoffBridge, HandoffProvenance, HandoffSource } from './handoff.js';
 import type { HistoryEvidence } from './history-evidence.js';
 import type { MemoryBridge } from './memory.js';
 import { isPermissionMode } from './composer.js';
@@ -151,6 +151,8 @@ export type DesktopBridge = MemoryBridge &
     resumeHistory: (provider: Provider, id: string) => Promise<string>;
     snapshot: () => Promise<DesktopState>;
     openProject: (provider: Provider, locale?: 'ko' | 'en') => Promise<string | null>;
+    /** A new conversation in the same project as `source`, without a folder picker. */
+    newConversation: (provider: Provider, source: HandoffSource) => Promise<string>;
     send: (input: SendInput) => Promise<void>;
     attach: (sessionId: string, locale?: 'ko' | 'en') => Promise<Attachment[]>;
     cancel: (runId: string) => Promise<void>;

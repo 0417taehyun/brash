@@ -372,6 +372,27 @@ export class DesktopService {
       this.bindingHistory = false;
     }
   }
+  /**
+   * A new conversation in the project of a known conversation, so the renderer never names a
+   * folder. A project keeps at most one unsent conversation: asking again returns that one.
+   */
+  async newConversation(provider: Provider, input: HandoffSource) {
+    const source = parseHandoffSource(input);
+    const folder =
+      source.kind === 'session'
+        ? this.getSession(source.id).workspacePath
+        : (await this.dependencies.history.read(source.provider, source.id, null)).session
+            .projectPath;
+    if (!folder) throw new Error('프로젝트 경로가 기록되지 않아 새 대화를 열 수 없습니다.');
+    const unsent = this.sessions.find(
+      (session) =>
+        session.workspacePath === folder &&
+        !session.runs.length &&
+        !session.nativeSession &&
+        !session.handoff,
+    );
+    return unsent?.id ?? (await this.create(provider, folder));
+  }
   async initialize() {
     this.providers = await this.dependencies.discoverProviders();
     this.store.save(this.sessions);

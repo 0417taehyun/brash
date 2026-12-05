@@ -1,6 +1,9 @@
 import type { Provider, Session } from '../contracts/desktop.js';
 import type { HistorySession } from '../contracts/history.js';
 
+/** A new conversation whose first message has not been sent: no CLI session exists yet. */
+export const isUnsent = (session: Session) =>
+  !session.runs.length && !session.nativeSession && !session.handoff;
 export type NavigationEntry = {
   id: string;
   projectPath: string | null;

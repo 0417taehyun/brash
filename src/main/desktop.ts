@@ -161,6 +161,9 @@ function registerIpc() {
     const path = selected.filePaths[0];
     return selected.canceled || !path ? null : api.create(provider, path);
   });
+  ipcMain.handle('brash:newConversation', (event, provider: unknown, source: unknown) =>
+    verified(event).newConversation(requireProvider(provider), parseHandoffSource(source)),
+  );
   ipcMain.handle('brash:sessionTimeline', (event, id: unknown, cursor: unknown) => {
     const api = verified(event);
     return api.timeline(selectedSession(api, id).id, parseHistoryTimelineCursor(cursor));

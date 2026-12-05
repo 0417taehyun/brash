@@ -1,6 +1,6 @@
 import { t, useLocale } from './locale.js';
 // Adapted from Astryx ai-chat template. Copyright Meta Platforms, Inc. and affiliates.
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { A2uiReply } from './a2ui-reply.js';
 import {
   CliHistoryTranscript,
@@ -11,6 +11,7 @@ import {
 } from './cli-history.js';
 import { mergeTimeline, nativeOnly } from './timeline-model.js';
 import { ProjectNavigation } from './project-navigation.js';
+import { isUnsent } from './navigation-model.js';
 import { ArtifactViewer } from './session-viewer.js';
 import { LiveObservation } from './live-observation.js';
 import { HistoricalWorkspace } from './historical-workspace.js';
@@ -42,6 +43,7 @@ import {
   ChatComposerDrawer,
   ChatSendButton,
 } from '@astryxdesign/core/Chat';
+import type { ChatComposerInputHandle } from '@astryxdesign/core/Chat';
 import { TabList, Tab } from '@astryxdesign/core/TabList';
 import { Heading } from '@astryxdesign/core/Heading';
 import { Text } from '@astryxdesign/core/Text';
@@ -442,6 +444,8 @@ export default function DesktopApp() {
   const [view, setView] = useState<TabId>('chat');
   const { colorMode, setColorMode, saveFailed: colorSaveFailed } = useColorMode();
   const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const drafted = useMemo(() => Object.keys(drafts).filter((id) => drafts[id]?.trim()), [drafts]);
+  const composerInput = useRef<ChatComposerInputHandle>(null);
   const [files, setFiles] = useState<Record<string, Attachment[]>>({});
   const [error, setError] = useState<string | { ko: string; en: string }>('');
   const [busy, setBusy] = useState(false);
@@ -545,6 +549,20 @@ export default function DesktopApp() {
     } catch (cause) {
       setError(errorText(cause));
     }
+  };
+  const newConversation = async (source: HandoffSource) => {
+    if (!bridge || busy) return;
+    setBusy(true);
+    await operate(async () => {
+      // Starts with the agent of the conversation on screen; the composer can change it before sending.
+      const id = await bridge.newConversation(historySession?.provider ?? provider, source);
+      navigation.current++;
+      setHistorySession(null);
+      setActiveId(id);
+      setView('chat');
+      requestAnimationFrame(() => composerInput.current?.focus());
+    });
+    setBusy(false);
   };
   const openProject = async () => {
     if (!bridge || busy) return;
@@ -656,6 +674,10 @@ export default function DesktopApp() {
       onOpenProject={() => {
         void openProject();
       }}
+      onNewConversation={(source) => {
+        void newConversation(source);
+      }}
+      drafted={drafted}
       onApp={(id) => {
         navigation.current++;
         setHistorySession(null);
@@ -678,10 +700,20 @@ export default function DesktopApp() {
       </Heading>
       <Text>
         {t(
-          '사이드바의 프로젝트 열기(+)로 작업할 폴더를 선택하세요.',
-          'Choose a folder to work in with Open project (+) in the sidebar.',
+          '작업할 폴더를 선택하세요. 나중에는 사이드바의 프로젝트 이름을 눌러 다른 폴더를 열 수 있습니다.',
+          'Choose a folder to work in. Later, open another folder from the project name in the sidebar.',
         )}
       </Text>
+      <HStack>
+        <Button
+          label={t('프로젝트 열기', 'Open project')}
+          variant="primary"
+          isDisabled={!canUseProvider || busy}
+          onClick={() => {
+            void openProject();
+          }}
+        />
+      </HStack>
       <Small>
         {t(
           'CLI가 실제 파일을 만들고, 뷰어 탭에서 HTML 결과를 확인할 수 있습니다. 리뷰는 다른 CLI에 별도로 요청합니다.',
@@ -748,6 +780,7 @@ export default function DesktopApp() {
             }
             input={
               <ChatComposerInput
+                handleRef={composerInput}
                 label={t('메시지 입력', 'Message')}
                 onKeyDown={onComposerListKey}
                 triggers={
@@ -1035,7 +1068,11 @@ export default function DesktopApp() {
                           : t('개인 작업 공간', 'Personal workspace')}
                     </Small>
                     <Heading level={session ? 1 : 2}>
-                      {historySession?.title ?? session?.title ?? productName}
+                      {historySession?.title ??
+                        (session && isUnsent(session)
+                          ? t('새 대화', 'New conversation')
+                          : session?.title) ??
+                        productName}
                     </Heading>
                   </VStack>
                   <HStack gap={2} vAlign="center" wrap="wrap">

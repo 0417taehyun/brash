@@ -69,6 +69,12 @@ const bridge: DesktopBridge = {
     const result: unknown = await ipcRenderer.invoke('brash:openProject', provider, locale);
     return result === null ? null : requireString(result, 'sessionId', 100);
   },
+  newConversation: async (provider, source) =>
+    requireString(
+      await ipcRenderer.invoke('brash:newConversation', provider, source),
+      'sessionId',
+      100,
+    ),
   send: async (input) => {
     await ipcRenderer.invoke('brash:send', input);
   },

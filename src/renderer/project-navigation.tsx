@@ -14,12 +14,19 @@ import {
   ChatBubbleLeftRightIcon,
   ExclamationTriangleIcon,
   FolderOpenIcon,
-  PlusIcon,
+  FolderPlusIcon,
+  PencilSquareIcon,
 } from '@heroicons/react/24/outline';
 import type { Session, Provider } from '../contracts/desktop.js';
 import type { HistorySession } from '../contracts/history.js';
+import type { HandoffSource } from '../contracts/handoff.js';
 import type { HistorySource } from './cli-history.js';
-import { filterNavigation, navigationDay, navigationEntries } from './navigation-model.js';
+import {
+  filterNavigation,
+  isUnsent,
+  navigationDay,
+  navigationEntries,
+} from './navigation-model.js';
 import type { NavigationEntry } from './navigation-model.js';
 import { useLocale } from './locale.js';
 import { productName, productShortName } from './product.js';
@@ -37,6 +44,8 @@ export function ProjectNavigation({
   onApp,
   onHistory,
   onOpenProject,
+  onNewConversation,
+  drafted,
   canOpenProject,
   busy,
 }: {
@@ -48,20 +57,30 @@ export function ProjectNavigation({
   onApp: (id: string) => void;
   onHistory: (session: HistorySession) => void;
   onOpenProject: () => void;
+  onNewConversation: (source: HandoffSource) => void;
+  /** Sessions with unsent text in the composer. */
+  drafted: string[];
   canOpenProject: boolean;
   busy: boolean;
 }) {
   const { locale, t } = useLocale();
   const entries = useMemo(
     () =>
-      navigationEntries(sessions, [
-        ...providers.flatMap((provider) => sources[provider].sessions),
-        ...(activeHistory &&
-        !sources[activeHistory.provider].sessions.some((item) => item.id === activeHistory.id)
-          ? [activeHistory]
-          : []),
-      ]),
-    [sessions, sources, activeHistory],
+      navigationEntries(
+        // An unsent new conversation is listed only while open or holding text, so none pile up.
+        sessions.filter(
+          (session) =>
+            !isUnsent(session) || session.id === activeAppId || drafted.includes(session.id),
+        ),
+        [
+          ...providers.flatMap((provider) => sources[provider].sessions),
+          ...(activeHistory &&
+          !sources[activeHistory.provider].sessions.some((item) => item.id === activeHistory.id)
+            ? [activeHistory]
+            : []),
+        ],
+      ),
+    [sessions, sources, activeHistory, activeAppId, drafted],
   );
   const projects = [...new Set(entries.map((entry) => projectKey(entry.projectPath)))];
   const activeEntry = entries.find((entry) =>
@@ -94,6 +113,40 @@ export function ProjectNavigation({
       : (key.split(/[\\/]/).filter(Boolean).at(-1) ?? key);
   const visible = filterNavigation(entries, path, query, provider);
   const days = [...new Set(visible.map((entry) => navigationDay(entry.at)))];
+  const unsent = new Set(sessions.filter(isUnsent).map((session) => session.id));
+  // The project's newest conversation names it; the main process reads the folder itself.
+  const anchor =
+    path === null
+      ? undefined
+      : entries.find((entry) => projectKey(entry.projectPath) === currentProject);
+  const newSource: HandoffSource | null = anchor?.appSessionId
+    ? { kind: 'session', id: anchor.appSessionId }
+    : anchor?.history
+      ? { kind: 'history', provider: anchor.history.provider, id: anchor.history.id }
+      : null;
+  const mac = navigator.userAgent.includes('Mac');
+  const newLabel = newSource
+    ? t(
+        `${title(currentProject)}에서 새 대화 (${mac ? '⌘N' : 'Ctrl+N'})`,
+        `New conversation in ${title(currentProject)} (${mac ? '⌘N' : 'Ctrl+N'})`,
+      )
+    : t(
+        '경로가 기록된 프로젝트에서만 새 대화를 열 수 있습니다',
+        'New conversations need a project with a recorded path',
+      );
+  const startNew = () => {
+    if (newSource && canOpenProject && !busy) onNewConversation(newSource);
+  };
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (!(mac ? event.metaKey : event.ctrlKey) || event.shiftKey || event.altKey) return;
+      if (event.code !== 'KeyN') return;
+      event.preventDefault();
+      startNew();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  });
   const select = (entry: NavigationEntry) => {
     setLastSelected((previous) => ({ ...previous, [projectKey(entry.projectPath)]: entry.id }));
     if (entry.appSessionId) onApp(entry.appSessionId);
@@ -134,13 +187,13 @@ export function ProjectNavigation({
                   onClick={() => setPickerOpen(true)}
                 />
                 <IconButton
-                  label={t('프로젝트 열기', 'Open project')}
-                  tooltip={t('프로젝트 열기', 'Open project')}
-                  icon={<Icon icon={PlusIcon} />}
+                  label={newLabel}
+                  tooltip={newLabel}
+                  icon={<Icon icon={PencilSquareIcon} />}
                   variant="ghost"
                   size="sm"
-                  onClick={onOpenProject}
-                  isDisabled={!canOpenProject || busy}
+                  onClick={startNew}
+                  isDisabled={!newSource || !canOpenProject || busy}
                 />
               </HStack>
               <HStack gap={2} vAlign="center">
@@ -188,10 +241,10 @@ export function ProjectNavigation({
               onClick={() => setPickerOpen(true)}
             />
             <SideNavItem
-              label={t('프로젝트 열기', 'Open project')}
-              icon={<Icon icon={PlusIcon} size="sm" />}
-              onClick={onOpenProject}
-              isDisabled={!canOpenProject || busy}
+              label={newLabel}
+              icon={<Icon icon={PencilSquareIcon} size="sm" />}
+              onClick={startNew}
+              isDisabled={!newSource || !canOpenProject || busy}
             />
           </>
         ) : (
@@ -225,7 +278,11 @@ export function ProjectNavigation({
                     {group.slice(0, limit).map((entry) => (
                       <SideNavItem
                         key={entry.id}
-                        label={`${entry.title}${entry.history?.archived ? t(' · 보관됨', ' · Archived') : ''}${entry.appSessionId ? t(' · 앱', ' · App') : ''}`}
+                        label={`${
+                          entry.appSessionId && unsent.has(entry.appSessionId)
+                            ? `${t('새 대화', 'New conversation')}${drafted.includes(entry.appSessionId) ? t(' · 작성 중', ' · Draft') : ''}`
+                            : entry.title
+                        }${entry.history?.archived ? t(' · 보관됨', ' · Archived') : ''}${entry.appSessionId ? t(' · 앱', ' · App') : ''}`}
                         icon={<Icon icon={ChatBubbleLeftRightIcon} size="sm" />}
                         endContent={
                           <Text type="supporting">
@@ -313,6 +370,19 @@ export function ProjectNavigation({
         )}
         footer={
           <VStack padding={3} gap={2}>
+            <HStack>
+              <Button
+                label={t('다른 폴더 열기…', 'Open another folder…')}
+                size="sm"
+                variant="secondary"
+                icon={<Icon icon={FolderPlusIcon} size="sm" />}
+                isDisabled={!canOpenProject || busy}
+                onClick={() => {
+                  setPickerOpen(false);
+                  onOpenProject();
+                }}
+              />
+            </HStack>
             <HStack hAlign="between" vAlign="center">
               <Text type="supporting">
                 {projects.length}{' '}

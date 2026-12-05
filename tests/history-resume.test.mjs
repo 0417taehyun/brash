@@ -636,3 +636,26 @@ test('a new conversation binds the CLI session its failed or cancelled first run
     'the next send continues that session',
   );
 });
+
+test('a new conversation opens in a known project, keeps one unsent conversation per project and needs a path', async (t) => {
+  const { service, controls, created } = await fixture(t);
+  const fromHistory = { kind: 'history', provider: 'claude', id: nativeId };
+  const first = await service.newConversation('codex', fromHistory);
+  assert.deepEqual(created.at(-1), { id: first, folder: '/fixture/project' });
+  assert.equal(service.sessions.find((session) => session.id === first).provider, 'codex');
+  assert.equal(
+    await service.newConversation('claude', { kind: 'session', id: first }),
+    first,
+    'an unsent conversation in the same project is reused',
+  );
+  assert.equal(created.length, 1);
+  service.send({ sessionId: first, text: 'first', attachmentIds: [] });
+  await settled(service);
+  const second = await service.newConversation('claude', { kind: 'session', id: first });
+  assert.notEqual(second, first, 'once sent, the next one is new');
+  assert.equal(created.at(-1).folder, '/fixture/project');
+  await assert.rejects(service.newConversation('claude', { kind: 'session', id: 'missing' }));
+  controls.source = { ...controls.source, projectPath: null };
+  await assert.rejects(service.newConversation('claude', fromHistory), /프로젝트 경로/);
+  await assert.rejects(service.newConversation('claude', { kind: 'folder', path: '/etc' }));
+});
