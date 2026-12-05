@@ -225,13 +225,18 @@ function open(
   let settings = { model: first.model, effort, permissionMode };
   let child: ChildProcessWithoutNullStreams | undefined;
   const controller = new AbortController();
-  const tools = new Map<string, { name: string; parent: string | null }>();
+  // A sub-agent's work, a background one's included, goes to the run whose turn called it, even
+  // after that turn ended.
+  const tools = new Map<
+    string,
+    { name: string; parent: string | null; sink: ProviderTurn | undefined }
+  >();
   const nativeTime = (value: string | undefined) =>
     value && Number.isFinite(Date.parse(value)) ? value : null;
   let confirmedSession = first.resumeSessionId === undefined;
   let idleTimer: ReturnType<typeof setTimeout> | undefined;
   let stopTimer: ReturnType<typeof setTimeout> | undefined;
-  const emit = (event: ProviderEvent) => current?.sink.onEvent(event);
+  const emit = (event: ProviderEvent, sink = current?.sink) => sink?.onEvent(event);
   // A command's message is the command, so its attachment list joins Brash's context instead.
   const append = [
     first.instructions ?? '',
@@ -440,6 +445,7 @@ function open(
     if (
       current &&
       event.type === 'stream_event' &&
+      event.parent_tool_use_id === null &&
       event.event.type === 'content_block_delta' &&
       event.event.delta.type === 'text_delta'
     ) {
@@ -448,54 +454,67 @@ function open(
       emit({ type: 'text', text: delta });
     }
     if (event.type === 'assistant') {
+      const sink = event.parent_tool_use_id
+        ? (tools.get(event.parent_tool_use_id)?.sink ?? current?.sink)
+        : current?.sink;
       if (typeof event.message.id === 'string')
-        emit({
-          type: 'observation',
-          nativeId: `message:${event.message.id}`,
-          ...(event.parent_tool_use_id
-            ? { parentNativeId: `tool:${event.parent_tool_use_id}` }
-            : {}),
-          kind: 'message',
-          phase: 'unknown',
-          label: 'Assistant message observed (may contain partial blocks)',
-          source: 'claude-sdk',
-          nativeAt: nativeTime(event.timestamp),
-        });
+        emit(
+          {
+            type: 'observation',
+            nativeId: `message:${event.message.id}`,
+            ...(event.parent_tool_use_id
+              ? { parentNativeId: `tool:${event.parent_tool_use_id}` }
+              : {}),
+            kind: 'message',
+            phase: 'unknown',
+            label: 'Assistant message observed (may contain partial blocks)',
+            source: 'claude-sdk',
+            nativeAt: nativeTime(event.timestamp),
+          },
+          sink,
+        );
       for (const block of event.message.content) {
         if (block.type !== 'tool_use') continue;
         tools.set(block.id, {
           name: block.name,
           parent: typeof event.message.id === 'string' ? `message:${event.message.id}` : null,
+          sink,
         });
-        emit({ type: 'tool', label: `Claude Code · ${block.name}` });
-        emit({
-          type: 'observation',
-          nativeId: `tool:${block.id}`,
-          ...(typeof event.message.id === 'string'
-            ? { parentNativeId: `message:${event.message.id}` }
-            : {}),
-          kind: block.name === 'Skill' ? 'skill' : 'tool',
-          phase: 'requested',
-          label: block.name,
-          source: 'claude-sdk',
-          nativeAt: nativeTime(event.timestamp),
-        });
+        emit({ type: 'tool', label: `Claude Code · ${block.name}` }, sink);
+        emit(
+          {
+            type: 'observation',
+            nativeId: `tool:${block.id}`,
+            ...(typeof event.message.id === 'string'
+              ? { parentNativeId: `message:${event.message.id}` }
+              : {}),
+            kind: block.name === 'Skill' ? 'skill' : 'tool',
+            phase: 'requested',
+            label: block.name,
+            source: 'claude-sdk',
+            nativeAt: nativeTime(event.timestamp),
+          },
+          sink,
+        );
       }
     }
     if (event.type === 'user' && Array.isArray(event.message.content)) {
       for (const block of event.message.content) {
         if (block.type !== 'tool_result') continue;
         const tool = tools.get(block.tool_use_id);
-        emit({
-          type: 'observation',
-          nativeId: `tool:${block.tool_use_id}`,
-          ...(tool?.parent ? { parentNativeId: tool.parent } : {}),
-          kind: tool?.name === 'Skill' ? 'skill' : 'tool',
-          phase: block.is_error ? 'failed' : 'completed',
-          label: tool?.name ?? 'Tool result (request not observed)',
-          source: 'claude-sdk',
-          nativeAt: nativeTime(event.timestamp),
-        });
+        emit(
+          {
+            type: 'observation',
+            nativeId: `tool:${block.tool_use_id}`,
+            ...(tool?.parent ? { parentNativeId: tool.parent } : {}),
+            kind: tool?.name === 'Skill' ? 'skill' : 'tool',
+            phase: block.is_error ? 'failed' : 'completed',
+            label: tool?.name ?? 'Tool result (request not observed)',
+            source: 'claude-sdk',
+            nativeAt: nativeTime(event.timestamp),
+          },
+          tool?.sink ?? current?.sink,
+        );
       }
     }
     if (event.type === 'result') {

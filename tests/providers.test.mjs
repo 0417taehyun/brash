@@ -520,7 +520,10 @@ test('a Claude turn ends at its own end while a background task runs, and the pr
                     async *[Symbol.asyncIterator]() {
                       await prompt.next();
                       yield {type:'system',subtype:'background_tasks_changed',tasks:[{task_id:'t1',task_type:'local_bash',description:'wait'}]};
+                      yield {type:'assistant',parent_tool_use_id:null,message:{id:'m1',content:[{type:'tool_use',id:'agent-1',name:'Agent',input:{}}]}};
                       yield* turn('STARTED');
+                      // The background agent works on after the turn that called it ended.
+                      yield {type:'assistant',parent_tool_use_id:'agent-1',message:{id:'m2',content:[{type:'tool_use',id:'sub-read',name:'Read',input:{}}]}};
                       const second = await prompt.next();
                       globalThis.background.second = second.value.message.content[0].text;
                       yield* turn('SECOND');
@@ -550,11 +553,17 @@ test('a Claude turn ends at its own end while a background task runs, and the pr
         }),
       );
     const claude = { provider: 'claude', resumeSessionId: nativeId, followUp };
+    const firstEvents = [];
     // The first turn ends at its own end, though the task it started still runs.
-    assert.deepEqual(await runClaude(input('/not-executed', dir, claude)), {
-      status: 'completed',
-      text: 'STARTED',
-    });
+    assert.deepEqual(
+      await runClaude(
+        input('/not-executed', dir, { ...claude, onEvent: (event) => firstEvents.push(event) }),
+      ),
+      {
+        status: 'completed',
+        text: 'STARTED',
+      },
+    );
     // The next message joins the same process instead of resuming the session in a second one.
     assert.deepEqual(await runClaude(input('/not-executed', dir, { ...claude, prompt: 'next' })), {
       status: 'completed',
@@ -568,6 +577,12 @@ test('a Claude turn ends at its own end while a background task runs, and the pr
     // With no task left, the input closes and the CLI can exit.
     assert.equal(globalThis.background.inputClosed, true);
     assert.equal(globalThis.background.processes, 1);
+    // The background agent's work joined the run that called it, not a later one.
+    assert.ok(
+      firstEvents.some(
+        (event) => event.type === 'observation' && event.nativeId === 'tool:sub-read',
+      ),
+    );
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
