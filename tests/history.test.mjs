@@ -291,3 +291,145 @@ test('Codex evidence reads the newest pages first and keeps time order', async (
   assert.equal(ids.length, 250);
   assert.deepEqual([ids[0], ids[1], ids.at(-1)], ['cmd0', 'cmd1', 'cmd249']);
 });
+
+test('Claude rows the harness added stay out of the transcript and do not start requests', async () => {
+  const row = (uuid, content, extra = {}) => ({
+    uuid,
+    type: 'user',
+    message: { content },
+    ...extra,
+  });
+  const opening =
+    'This session is being continued from a previous conversation that ran out of context. The summary below covers the earlier portion of the conversation.\n\n';
+  const closing =
+    '\n\nIf you need specific details from before compaction (like exact code snippets, error messages, or content you generated), read the full transcript at: /DO_NOT_SHOW.jsonl\nContinue the conversation from where it left off without asking the user any further questions. Resume directly \u2014 do not acknowledge the summary, do not recap what was happening, do not preface with "I\'ll continue" or similar. Pick up the last task as if the break never happened.\n\nThe messages after this summary are the most recent messages from before compaction, kept verbatim. The summary was written without seeing them, so something it says has not happened yet may already have happened in them.';
+  // The analysis quotes the reminder's end and "Summary:", so a loose pattern would cut into it.
+  const analysis = `${opening}<system-reminder>\n<tools-used-before-summary>Read</tools-used-before-summary>\n</system-reminder>\n<analysis>Quoting </system-reminder>\nSummary:\n</analysis>\n\nSummary:\n1. Request`;
+  const notice = (taskId, status, summary) =>
+    `<task-notification>\n<task-id>${taskId}</task-id>\n${status ? `<status>${status}</status>\n` : ''}<summary>${summary}</summary>\n</task-notification>`;
+  const rows = [
+    row('meta', '<system-reminder>DO_NOT_SHOW</system-reminder>', { isMeta: true }),
+    row('sdk-meta', [{ type: 'text', text: 'Base directory for this skill: DO_NOT_SHOW' }], {
+      is_meta: true,
+    }),
+    row(
+      'summary',
+      `${opening}<system-reminder>\n<tools-used-before-summary>DO_NOT_SHOW</tools-used-before-summary>\n</system-reminder>\nSummary:\n1. Primary Request${closing}`,
+      { isCompactSummary: true, is_meta: true },
+    ),
+    row('analysis-summary', analysis, { isCompactSummary: true }),
+    row('odd-summary', 'Summary in another shape', { isCompactSummary: true }),
+    row(
+      'slash',
+      '<command-message>dev-flow</command-message>\n<command-name>/dev-flow</command-name>\n<command-args>resume</command-args>',
+      { origin: { kind: 'human' } },
+    ),
+    row('bang', '<bash-input>git status</bash-input>'),
+    row(
+      'output',
+      '<bash-stdout>DO_NOT_SHOW</bash-stdout><bash-stderr></bash-stderr><bash-exit-code>1</bash-exit-code>',
+    ),
+    row('local-output', '<local-command-stdout>DO_NOT_SHOW</local-command-stdout>'),
+    row('pasted', '<local-command-stdout>pasted by hand</local-command-stdout>', {
+      origin: { kind: 'human' },
+    }),
+    row('task', notice('t1', 'failed', 'Agent "Review" failed'), {
+      origin: { kind: 'task-notification' },
+      timestamp: '2026-12-04T00:00:01.000Z',
+    }),
+    row('monitor', notice('m1', '', 'Monitor "build" event'), {
+      origin: { kind: 'task-notification' },
+      timestamp: '2026-12-04T00:00:02.000Z',
+    }),
+    row('scheduled', 'Run the nightly check', {
+      origin: { kind: 'task-notification', subkind: 'scheduled-trigger' },
+    }),
+    row('peer', 'Review done, DO_NOT_SHOW in the transcript', {
+      is_meta: true,
+      origin: { kind: 'peer', from: 'reviewer-agent', name: 'Reviewer' },
+    }),
+    row('typed', 'Mention <command-name>/x</command-name> in prose'),
+  ];
+  // Only the raw record has these: a notice that arrived while Claude worked, and one whose own row is above.
+  const queued = (uuid, source, prompt) => ({
+    uuid,
+    type: 'attachment',
+    timestamp: '2026-12-04T00:00:03.000Z',
+    attachment: {
+      type: 'queued_command',
+      prompt,
+      origin: { kind: 'task-notification' },
+      source_uuid: source,
+    },
+  });
+  const reader = createHistoryReader(
+    sources({
+      claudeMessages: async () => rows,
+      claudeEvidence: async () => [
+        ...rows,
+        queued('queued', 'not-in-record', notice('t2', 'killed', 'Agent "Fix" was stopped')),
+        queued('queued-copy', 'task', notice('t1', 'failed', 'Agent "Review" failed')),
+      ],
+    }),
+  );
+  await reader.list('claude', null);
+  const page = await reader.read('claude', id(1), null);
+  assert.deepEqual(
+    page.messages.map((message) => [message.id, message.text, message.isCompactSummary ?? false]),
+    [
+      ['summary', '1. Primary Request', true],
+      ['analysis-summary', analysis, true],
+      ['odd-summary', 'Summary in another shape', true],
+      ['slash', '/dev-flow resume', false],
+      ['bang', '! git status', false],
+      ['pasted', '<local-command-stdout>pasted by hand</local-command-stdout>', false],
+      ['scheduled', 'Run the nightly check', false],
+      ['typed', 'Mention <command-name>/x</command-name> in prose', false],
+    ],
+  );
+  assert.doesNotMatch(JSON.stringify(page), /DO_NOT_SHOW/);
+  const { events } = await reader.evidence('claude', id(1));
+  assert.deepEqual(
+    events.map((event) => [event.kind, event.label, event.phase, event.detail, event.endedAt]),
+    [
+      ['message', 'User message', 'unknown', '/dev-flow resume', null],
+      ['message', 'User message', 'unknown', '! git status', null],
+      [
+        'message',
+        'User message',
+        'unknown',
+        '<local-command-stdout>pasted by hand</local-command-stdout>',
+        null,
+      ],
+      [
+        'tool',
+        'Agent "Review" failed',
+        'failed',
+        'Background task failed',
+        '2026-12-04T00:00:01.000Z',
+      ],
+      ['tool', 'Monitor "build" event', 'unknown', 'Background task status not recorded', null],
+      ['message', 'User message', 'unknown', 'Run the nightly check', null],
+      ['host', 'Reviewer', 'unknown', 'Review done, DO_NOT_SHOW in the transcript', null],
+      [
+        'message',
+        'User message',
+        'unknown',
+        'Mention <command-name>/x</command-name> in prose',
+        null,
+      ],
+      [
+        'tool',
+        'Agent "Fix" was stopped',
+        'cancelled',
+        'Background task killed',
+        '2026-12-04T00:00:03.000Z',
+      ],
+    ],
+  );
+  // Rows that began a turn end a response span; the queued attachment arrived while Claude worked.
+  assert.deepEqual(
+    events.filter((event) => event.startsTurn === true).map((event) => event.label),
+    ['Agent "Review" failed', 'Monitor "build" event', 'Reviewer'],
+  );
+});

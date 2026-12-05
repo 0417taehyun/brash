@@ -1,4 +1,5 @@
 import type { ChatEntry, Run, RunStatus } from '../contracts/desktop.js';
+import { isTaskNotice } from '../contracts/history-evidence.js';
 import type { HistoryEvent } from '../contracts/history-evidence.js';
 import { observedSpans } from './live-observation-model.js';
 
@@ -43,11 +44,27 @@ const ending = (start: number | null, end: number | null) =>
     ? { end: null, endBeforeStart: true as const }
     : { end: validEnd(start, end) };
 
+/** Label of the derived span for the agent's work after a background task's notice. */
+export const afterNoticeLabel = 'After task notice';
+
 export function historyLaneItems(events: readonly HistoryEvent[], provider: string) {
   const items: LaneItem[] = [];
   const scopes: { id: string; label: string }[] = [];
-  const responses: LaneItem[] = [];
+  // Derived spans, each with the work recorded inside it; a request or a task notice starts the next one.
+  const spans: { span: LaneItem; work: LaneItem[] }[] = [];
   let scope = 'start';
+  const derived = (id: string, label: string, start: number | null): LaneItem => ({
+    id,
+    scope,
+    lane: `agent:${provider}`,
+    kind: 'agent',
+    label,
+    detail: '',
+    status: 'unknown',
+    start,
+    end: null,
+    derived: true,
+  });
   for (const event of events) {
     const start = ms(event.nativeAt);
     if (event.kind === 'message') {
@@ -66,23 +83,12 @@ export function historyLaneItems(events: readonly HistoryEvent[], provider: stri
         derived: false,
       });
       // Placed right after its request so it keeps record order; end and status are filled below.
-      const response: LaneItem = {
-        id: `response:${scope}`,
-        scope,
-        lane: `agent:${provider}`,
-        kind: 'agent',
-        label: 'Response',
-        detail: '',
-        status: 'unknown',
-        start,
-        end: null,
-        derived: true,
-      };
-      responses.push(response);
+      const response = derived(`response:${scope}`, 'Response', start);
+      spans.push({ span: response, work: [] });
       items.push(response);
       continue;
     }
-    items.push({
+    const item: LaneItem = {
       id: event.id,
       scope,
       lane: `${event.kind}:${provider}`,
@@ -93,20 +99,33 @@ export function historyLaneItems(events: readonly HistoryEvent[], provider: stri
       start,
       ...ending(start, ms(event.endedAt)),
       derived: false,
-    });
+    };
+    items.push(item);
+    // A notice that began a new turn is not a request: it stays in the request's range, but the work
+    // after it is its own span, so the idle wait before it does not stretch the response.
+    if (event.startsTurn === true) {
+      const after = derived(`after:${event.id}`, afterNoticeLabel, start);
+      spans.push({ span: after, work: [] });
+      items.push(after);
+    } else spans.at(-1)?.work.push(item);
   }
-  for (const response of responses) {
-    const work = items.filter(
-      (item) => item.scope === response.scope && item.kind !== 'user' && !item.derived,
-    );
+  for (const { span, work } of spans) {
     const times = work
       .flatMap((item) => [item.start, item.end])
       .filter((value): value is number => value !== null);
-    response.end = validEnd(response.start, times.length ? Math.max(...times) : null);
+    span.end = validEnd(span.start, times.length ? Math.max(...times) : null);
     // Derived, so it cannot claim completion; a failed call inside it is still worth surfacing.
-    if (work.some((item) => item.status === 'failed')) response.status = 'failed';
+    // A task notice reports a task some earlier turn may have started, so its failure stays on the notice.
+    if (work.some((item) => item.status === 'failed' && !isTaskNotice(item)))
+      span.status = 'failed';
   }
-  return { scopes: scopes.reverse(), items };
+  // A notice with no work after it needs no span of its own.
+  const idle = new Set(
+    spans.flatMap(({ span, work }) =>
+      span.label === afterNoticeLabel && !work.length ? [span] : [],
+    ),
+  );
+  return { scopes: scopes.reverse(), items: items.filter((item) => !idle.has(item)) };
 }
 
 const runStatus = (status: RunStatus): LaneStatus => (status === 'stopping' ? 'running' : status);

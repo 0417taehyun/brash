@@ -12,8 +12,10 @@ import { Swimlane } from './swimlane.js';
 import {
   brokenEndNote,
   currentItem,
+  derivedSpan,
   laneStatusLabel,
   laneTitle as titleFor,
+  peerLabel,
   providerName,
   requestLabel,
   textSearch,
@@ -50,12 +52,14 @@ export function HistoryObservability({
     item.kind === 'user'
       ? requestLabel(t, item)
       : item.derived
-        ? t('응답 구간', 'Response span')
-        : item.label === 'Tool result'
-          ? t('도구 결과', 'Tool result')
-          : item.kind === 'skill' && item.detail
-            ? `/${item.detail}`
-            : item.label;
+        ? derivedSpan(t, item).label
+        : item.kind === 'host'
+          ? peerLabel(t, item)
+          : item.label === 'Tool result'
+            ? t('도구 결과', 'Tool result')
+            : item.kind === 'skill' && item.detail
+              ? `/${item.detail}`
+              : item.label;
   const who = providerName(provider, t('앱', 'App'));
   const laneTitle = ({ kind }: { kind: LaneKind }) =>
     titleFor(t, who, `${who} · ${t('응답 구간', 'Responses')}`, kind);
@@ -129,12 +133,7 @@ export function HistoryObservability({
               {current.endBeforeStart && <Text>{brokenEndNote(t)}</Text>}
               {current.derived ? (
                 <>
-                  <Text type="supporting">
-                    {t(
-                      '계산값: 이 요청 시각부터 다음 요청 전 마지막 기록까지의 범위입니다. 실제 처리 시간과 다를 수 있습니다.',
-                      'Derived: from this request to the last record before the next request. Actual processing time may differ.',
-                    )}
-                  </Text>
+                  <Text type="supporting">{derivedSpan(t, current).note}</Text>
                   <Text type="supporting">
                     {t('시작', 'Start')}: {stamp(current.start)}
                   </Text>

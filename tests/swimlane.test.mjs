@@ -28,7 +28,7 @@ const {
 test.after(() => rm(dir, { recursive: true, force: true }));
 
 const at = (second) => new Date(Date.UTC(2026, 11, 1, 10, 0, second)).toISOString();
-const event = (id, kind, label, phase, start, end = null, detail = '') => ({
+const event = (id, kind, label, phase, start, end = null, detail = '', startsTurn = false) => ({
   id,
   nativeId: id,
   parentId: null,
@@ -39,6 +39,7 @@ const event = (id, kind, label, phase, start, end = null, detail = '') => ({
   nativeAt: start === null ? null : at(start),
   endedAt: end === null ? null : at(end),
   detail,
+  ...(startsTurn ? { startsTurn: true } : {}),
 });
 const history = [
   event('u1', 'message', 'User message', 'unknown', 0, null, 'Fix login'),
@@ -70,6 +71,47 @@ test('history events become actor lanes split into user-request scopes with a de
   assert.equal(response.end, Date.parse(at(3)));
   const failed = items.find((item) => item.id === 'response:u2');
   assert.deepEqual([failed.end, failed.status], [Date.parse(at(12)), 'failed']);
+});
+
+test('a notice that starts a turn ends the response span; one that arrives mid-turn does not', () => {
+  const { scopes, items } = historyLaneItems(
+    [
+      event('u1', 'message', 'User message', 'unknown', 0, null, 'Review it'),
+      event('w', 'tool', 'Write', 'completed', 1, 2),
+      event('m', 'tool', 'Agent "Lint" failed', 'failed', 2, 2, 'Background task failed'),
+      event('w2', 'tool', 'Edit', 'completed', 2, 3),
+      event('n', 'tool', 'Agent "Review" failed', 'failed', 20, 20, 'Background task failed', true),
+      event('b', 'tool', 'Bash', 'completed', 21, 25),
+      event(
+        'n2',
+        'tool',
+        'Agent "Fix" done',
+        'completed',
+        30,
+        30,
+        'Background task completed',
+        true,
+      ),
+    ],
+    'claude',
+  );
+  const t = (second) => Date.parse(at(second));
+  assert.deepEqual(
+    [
+      scopes.map((scope) => scope.id),
+      items
+        .filter((item) => item.derived || item.kind === 'user')
+        .map((item) => [item.id, item.status, item.start, item.end]),
+    ],
+    [
+      ['u1'],
+      [
+        ['u1', 'completed', t(0), null],
+        ['response:u1', 'unknown', t(0), t(3)],
+        ['after:n', 'unknown', t(20), t(25)],
+      ],
+    ],
+  );
 });
 
 test('a scope with times uses a shared time axis; overlapping calls in one lane take separate rows', () => {

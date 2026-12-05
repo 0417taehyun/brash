@@ -4,13 +4,22 @@ export type HistoryEvent = {
   nativeId: string | null;
   parentId: string | null;
   messageId: string;
-  kind: 'tool' | 'skill' | 'message';
+  /** `host`: a message another session or agent sent, which is neither a request nor a tool. */
+  kind: 'tool' | 'skill' | 'message' | 'host';
   label: string;
   phase: 'requested' | 'completed' | 'failed' | 'cancelled' | 'unknown';
   nativeAt: string | null;
   endedAt: string | null;
   detail: string;
+  /** A notice or message that began a new turn after the agent had stopped; it ends the response span. */
+  startsTurn?: true;
 };
+/** A background task's end notice is a tool event whose detail names its status. */
+const taskNoticePrefix = 'Background task ';
+export const taskNoticeDetail = (status: string) =>
+  `${taskNoticePrefix}${status || 'status not recorded'}`;
+export const isTaskNotice = (event: { kind: string; detail: string }) =>
+  event.kind === 'tool' && event.detail.startsWith(taskNoticePrefix);
 export type HistoryEvidencePage = {
   documents: HistoryDocumentReference[];
   events: HistoryEvent[];
@@ -71,7 +80,7 @@ export function parseHistoryEvidencePage(value: unknown): HistoryEvidencePage {
     )
       throw new Error('Invalid history event');
     const { kind, phase, nativeAt, endedAt } = item;
-    if (kind !== 'tool' && kind !== 'skill' && kind !== 'message')
+    if (kind !== 'tool' && kind !== 'skill' && kind !== 'message' && kind !== 'host')
       throw new Error('Invalid history event kind');
     if (
       phase !== 'requested' &&
@@ -97,6 +106,7 @@ export function parseHistoryEvidencePage(value: unknown): HistoryEvidencePage {
       endedAt,
       label: item.label,
       detail: item.detail,
+      ...(item.startsTurn === true ? { startsTurn: true } : {}),
     };
   });
   return { documents, events, notices: value.notices };

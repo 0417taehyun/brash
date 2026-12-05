@@ -1,5 +1,5 @@
 import { readClaudeHistoryEvidence } from './claude-history-evidence.js';
-import { extractHistoryEvidence } from './history-extraction.js';
+import { claudeRowKind, claudeTypedText, extractHistoryEvidence } from './history-extraction.js';
 import type { HistoryEvidencePage } from '../contracts/history-evidence.js';
 import type { HistoryReader } from '../application/desktop-ports.js';
 import { randomUUID } from 'node:crypto';
@@ -126,6 +126,12 @@ function content(value: unknown): string {
     })
     .join('\n');
 }
+// The summary's words to the model, not conversation: Claude Code's fixed opening and tool list before
+// "Summary:", and its fixed closing. Each is removed only on an exact match; any other shape keeps the text.
+const summaryPreamble =
+  /^This session is being continued from a previous conversation[^\n]*\n\s*(?:<system-reminder>(?:(?!<\/system-reminder>)[\s\S])*<\/system-reminder>\s*)?Summary:[ \t]*\n/;
+const summaryClosing =
+  /\n\nIf you need specific details from before compaction \(like exact code snippets, error messages, or content you generated\), read the full transcript at: [^\n]*\nContinue the conversation from where it left off without asking the user any further questions\. Resume directly — do not acknowledge the summary, do not recap what was happening, do not preface with "I'll continue" or similar\. Pick up the last task as if the break never happened\.\n\nThe messages after this summary are the most recent messages from before compaction, kept verbatim\. The summary was written without seeing them, so something it says has not happened yet may already have happened in them\.$/;
 function claudeMessage(value: unknown): HistoryMessage[] {
   const row = object(value);
   const body = object(row.message);
@@ -139,13 +145,23 @@ function claudeMessage(value: unknown): HistoryMessage[] {
     body.content.every((block: unknown) => isRecord(block) && isHiddenClaudeBlock(block.type))
   )
     return [];
+  const said = content(body.content);
+  const kind = role === 'user' ? claudeRowKind(row, said) : 'said';
+  // Rows Claude Code adds itself (reminders, skill bodies, task notices, other sessions' messages,
+  // command output) are not conversation.
+  if (kind !== 'said' && kind !== 'summary') return [];
+  const summary = kind === 'summary';
+  const shown = summary
+    ? said.replace(summaryPreamble, '').replace(summaryClosing, '')
+    : role === 'user'
+      ? claudeTypedText(said)
+      : said;
   return [
     {
       id,
       role: role === 'system' ? 'notice' : role,
-      text: content(body.content) || '[텍스트 없는 메시지]',
-      // The SDK marks the summary Claude Code injects to continue a compacted conversation.
-      ...(role === 'user' && row.isCompactSummary === true ? { isCompactSummary: true } : {}),
+      text: shown || '[텍스트 없는 메시지]',
+      ...(summary ? { isCompactSummary: true } : {}),
     },
   ];
 }

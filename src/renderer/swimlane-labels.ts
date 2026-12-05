@@ -1,4 +1,5 @@
 import type { Locale } from './locale.js';
+import { afterNoticeLabel } from './swimlane-model.js';
 import type { LaneItem, LaneKind, LaneStatus } from './swimlane-model.js';
 
 // Words shared by the history and live timelines, so the two screens cannot drift apart.
@@ -31,6 +32,30 @@ export const providerName = (id: string, fallback: string) =>
 
 export const requestLabel = (t: Translate, item: LaneItem) =>
   item.detail.split('\n')[0]?.slice(0, 40) || t('사용자 요청', 'User request');
+
+/** A derived span in history: a request's response, or the work after a background task's notice. */
+export const derivedSpan = (t: Translate, item: LaneItem) =>
+  item.label === afterNoticeLabel
+    ? {
+        label: t('알림 뒤 작업', 'After task notice'),
+        note: t(
+          '계산값: 이 알림(작업 알림이나 다른 대화·에이전트의 메시지)부터 다음 요청이나 알림 전 마지막 기록까지의 범위입니다. 사용자 요청이 아닙니다.',
+          'Derived: from this notice (a task notice or a message from another conversation or agent) to the last record before the next request or notice. It is not a user request.',
+        ),
+      }
+    : {
+        label: t('응답 구간', 'Response span'),
+        note: t(
+          '계산값: 이 요청 시각부터 다음 요청이나 알림 전 마지막 기록까지의 범위입니다. 실제 처리 시간과 다를 수 있습니다.',
+          'Derived: from this request to the last record before the next request or notice. Actual processing time may differ.',
+        ),
+      };
+
+/** A message another conversation or agent sent, with its sender when recorded. */
+export const peerLabel = (t: Translate, item: LaneItem) =>
+  [t('다른 대화·에이전트의 메시지', 'Message from another conversation or agent'), item.label]
+    .filter(Boolean)
+    .join(' · ');
 
 export const brokenEndNote = (t: Translate) =>
   t(

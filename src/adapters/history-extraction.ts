@@ -1,3 +1,4 @@
+import { taskNoticeDetail } from '../contracts/history-evidence.js';
 import type {
   HistoryDocumentReference,
   HistoryEvent,
@@ -19,6 +20,108 @@ function time(value: unknown): string | null {
   return typeof value === 'string' && Number.isFinite(Date.parse(value))
     ? new Date(value).toISOString()
     : null;
+}
+/** True when the text is only the named tags, each closed. */
+function onlyTags(text: string, names: string): boolean {
+  const rest = text.replace(new RegExp(`<(${names})>[\\s\\S]*?</\\1>`, 'g'), '');
+  return rest !== text && !rest.trim();
+}
+const tagText = (text: string, name: string) =>
+  new RegExp(`<${name}>([\\s\\S]*?)</${name}>`).exec(text)?.[1];
+/**
+ * What a Claude user record (or a queued-command attachment, which carries the same flags) is:
+ * the compacted-conversation summary, a row Claude Code added itself, a background task's end notice,
+ * a message from another session or agent, or something said.
+ * Record flags decide first; tags only where no flag exists (local command output).
+ */
+export function claudeRowKind(
+  row: Record<string, unknown>,
+  text: string,
+): 'summary' | 'injected' | 'task-notice' | 'peer' | 'said' {
+  // First, because the SDK also sets is_meta on the summary.
+  if (row.isCompactSummary === true) return 'summary';
+  const origin = record(row.origin) ? row.origin : {};
+  // A subkind (a scheduled task's stored prompt, a webhook event) is a request, not an end notice.
+  if (
+    origin.kind === 'task-notification' &&
+    (origin.subkind === undefined || text.trimStart().startsWith('<task-notification>'))
+  )
+    return 'task-notice';
+  if (origin.kind === 'peer') return 'peer';
+  // SDK messages say is_meta; raw transcripts mark injected reminders and skill bodies.
+  if (row.isMeta === true || row.is_meta === true || row.isVisibleInTranscriptOnly === true)
+    return 'injected';
+  // A person's own message is never command output, even when it is only those tags.
+  if (
+    origin.kind !== 'human' &&
+    onlyTags(
+      text,
+      'bash-stdout|bash-stderr|bash-exit-code|local-command-stdout|local-command-stderr',
+    )
+  )
+    return 'injected';
+  return 'said';
+}
+/**
+ * Rows Claude Code adds that Observability still shows, never as requests: a background task's end
+ * notice is a tool event with its status in words; another session's or agent's message is a host event.
+ */
+function harnessEvents(
+  kind: ReturnType<typeof claudeRowKind>,
+  row: Record<string, unknown>,
+  text: string,
+  event: Pick<HistoryEvent, 'id' | 'nativeId' | 'parentId' | 'messageId' | 'nativeAt'>,
+  // A user row began a new turn; a queued-command attachment arrived while the agent was working.
+  startsTurn: boolean,
+): HistoryEvent[] {
+  const turn = startsTurn ? { startsTurn: true as const } : {};
+  if (kind === 'peer') {
+    const origin = record(row.origin) ? row.origin : {};
+    return [
+      {
+        ...event,
+        kind: 'host',
+        phase: 'unknown',
+        // The sender as reported; the renderer names the kind.
+        label: (string(origin.name) || string(origin.from)).slice(0, 200),
+        endedAt: null,
+        detail: text.slice(0, 400),
+        ...turn,
+      },
+    ];
+  }
+  if (kind !== 'task-notice') return [];
+  const status = tagText(text, 'status') ?? '';
+  const phase =
+    status === 'completed'
+      ? 'completed'
+      : status === 'failed'
+        ? 'failed'
+        : status === 'stopped' || status === 'killed'
+          ? 'cancelled'
+          : 'unknown';
+  return [
+    {
+      ...event,
+      kind: 'tool',
+      phase,
+      label: (tagText(text, 'summary') ?? 'Background task').slice(0, 200),
+      // Without a known status (a Monitor event notice) the task may still be running.
+      endedAt: phase === 'unknown' ? null : event.nativeAt,
+      detail: taskNoticeDetail(status),
+      ...turn,
+    },
+  ];
+}
+/** What the person typed: Claude Code wraps slash and `!` commands in tags. Any other shape keeps its text. */
+export function claudeTypedText(text: string): string {
+  const bash = onlyTags(text, 'bash-input') ? tagText(text, 'bash-input') : undefined;
+  if (bash !== undefined) return `! ${bash}`;
+  const name = onlyTags(text, 'command-message|command-name|command-args')
+    ? tagText(text, 'command-name')
+    : undefined;
+  if (name === undefined) return text;
+  return `/${name.replace(/^\//, '')} ${tagText(text, 'command-args') ?? ''}`.trimEnd();
 }
 export function htmlReferences(
   text: string,
@@ -59,6 +162,7 @@ export function extractHistoryEvidence(
       documents.push({ path: value, sourceMessageId: id });
     else documents.push(...htmlReferences(value, id, command));
   };
+  const rowIds = new Set(rows.map((raw) => (record(raw) ? string(raw.uuid) : '')));
   for (const raw of rows) {
     if (!record(raw)) continue;
     const row = provider === 'codex' && record(raw.item) ? raw.item : raw;
@@ -68,7 +172,28 @@ export function extractHistoryEvidence(
     const parentId = string(row.parent_tool_use_id ?? raw.turnId) || null;
     const base = { nativeAt, endedAt: null, parentId, messageId, detail: '' };
     if (provider === 'claude') {
-      if (row.isSidechain === true || !record(row.message)) continue;
+      if (row.isSidechain === true) continue;
+      // A notice or message that arrives while Claude works is stored as a queued-command attachment.
+      // Like the SDK, skip it when the row its source_uuid names is in the record.
+      const queued = record(row.attachment) ? row.attachment : null;
+      const source = string(queued?.source_uuid);
+      if (queued?.type === 'queued_command' && !(source && rowIds.has(source))) {
+        const prompt = string(queued.prompt);
+        events.push(
+          ...harnessEvents(
+            claudeRowKind(queued, prompt),
+            queued,
+            prompt,
+            {
+              ...base,
+              id: `${messageId}:0`,
+              nativeId: messageId,
+            },
+            false,
+          ),
+        );
+      }
+      if (!record(row.message)) continue;
       const content = row.message.content;
       const blocks =
         typeof content === 'string'
@@ -79,23 +204,19 @@ export function extractHistoryEvidence(
       for (const [index, block] of blocks.entries()) {
         if (!record(block)) continue;
         if (block.type === 'text') {
-          addDocs(block.text, messageId);
-          // SDK messages say is_meta; raw transcripts mark injected skill bodies and summaries.
-          const injected =
-            row.is_meta === true ||
-            row.isMeta === true ||
-            row.isCompactSummary === true ||
-            row.isVisibleInTranscriptOnly === true;
-          if (row.type === 'user' && !injected)
+          const text = string(block.text);
+          addDocs(text, messageId);
+          const kind = row.type === 'user' ? claudeRowKind(row, text) : null;
+          const event = { ...base, id: `${messageId}:${index}`, nativeId: messageId };
+          if (kind === 'said')
             events.push({
-              ...base,
-              id: `${messageId}:${index}`,
-              nativeId: messageId,
+              ...event,
               kind: 'message',
               phase: 'unknown',
               label: 'User message',
-              detail: string(block.text).slice(0, 400),
+              detail: claudeTypedText(text).slice(0, 400),
             });
+          else if (kind) events.push(...harnessEvents(kind, row, text, event, true));
         }
         if (block.type === 'tool_use') {
           const name = string(block.name);

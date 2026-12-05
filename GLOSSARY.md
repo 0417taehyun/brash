@@ -76,7 +76,7 @@ Relations: Workspace → App Session → Run → Event. A Run links to a Native 
 - Actor / 주체: the user, an agent run (Provider and role), a skill, a tool, the host app, or waiting for approval or an answer.
 - Time Axis / 시간축 and Order Axis / 순서축: time is used only when every item in range has a start time; otherwise order, with the count of untimed items. Bar length on the order axis is not time.
 - Span / 실행 구간: one piece of work with a start and an end or progress state. A missing end stays missing; an end before its start is treated as missing and flagged with "!". Host received time is not tool run time.
-- Response Span / 응답 구간: from a user request to the last record before the next request. It is computed, so it is drawn dashed.
+- Response Span / 응답 구간: from a user request to the last record before the next request or the next notice that starts a turn (a background task notice, or a message from another conversation or agent, that arrived after the agent stopped). It is computed, so it is drawn dashed. The work after such a notice is its own computed span (알림 뒤 작업, After task notice), never a request. A notice that arrives while the agent works stays inside the span, and a failed task notice never marks a span failed.
 - Overview Strip / 개요 띠: a small map above the timeline showing 8 times the visible range; drag its box to move, its edges to resize, or empty space to zoom.
 - Zoom Path / 확대 경로: the zoom steps, such as "전체 › 17s › 5.3s". Click a step to go back; Esc goes up one. It changes only the time range.
 - Tick Unit / 눈금 단위: the time one tick covers; choosing one resizes the visible range. Not on the order axis.
