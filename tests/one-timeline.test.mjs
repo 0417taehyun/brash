@@ -1,0 +1,71 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { build } from 'esbuild';
+
+async function load(t, entry) {
+  const dir = await mkdtemp(path.join(tmpdir(), 'brash-one-timeline-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const outfile = path.join(dir, 'module.mjs');
+  await build({ entryPoints: [entry], bundle: true, platform: 'node', format: 'esm', outfile });
+  return import(pathToFileURL(outfile).href);
+}
+
+test('a request older Brash wrapped in its instructions shows only what the user wrote', async (t) => {
+  const { brashTypedText } = await load(t, 'src/adapters/history-extraction.ts');
+  const wrapped = (said) =>
+    `\nBrash can display native interactive explanations inline with your text. More rules.\n\nMEMORY\nUSER: earlier\nASSISTANT: reply\nUSER: ${said}`;
+  assert.equal(brashTypedText(wrapped('고쳐줘')), '고쳐줘');
+  assert.equal(
+    brashTypedText(
+      `${wrapped('이 단계 설명해줘')}\nA2UI USER ACTION: {"a":1}\nThis action requests explanation only.`,
+    ),
+    '이 단계 설명해줘',
+  );
+  // Not Brash's wrapper, or not resolvable: the text stays as it was.
+  assert.equal(brashTypedText('USER: typed by hand'), 'USER: typed by hand');
+  const broken =
+    '\nBrash can display native interactive explanations inline with your text. no user';
+  assert.equal(brashTypedText(broken), broken);
+});
+
+test('the timeline hides the rows Brash wrote and keeps terminal rows in time order', async (t) => {
+  const { nativeOnly, mergeTimeline } = await load(t, 'src/renderer/timeline-model.ts');
+  const run = (id, provider, startedAt, endedAt) => ({ id, provider, startedAt, endedAt });
+  const runs = [
+    run('r1', 'claude', '2026-12-05T10:00:00.000Z', '2026-12-05T10:05:00.000Z'),
+    run('review', 'codex', '2026-12-05T10:06:00.000Z', '2026-12-05T10:08:00.000Z'),
+    run('r2', 'claude', '2026-12-05T10:10:00.000Z', null),
+  ];
+  const row = (id, at, entrypoint) => ({ id, role: 'user', text: id, at, entrypoint });
+  const rows = [
+    row('before', '2026-12-05T09:00:00.000Z', 'cli'),
+    row('brash', '2026-12-05T10:01:00.000Z', 'sdk-cli'),
+    row('terminal-during-brash', '2026-12-05T10:02:00.000Z', 'cli'),
+    row('during-review', '2026-12-05T10:07:00.000Z', 'sdk-cli'),
+    row('brash-running', '2026-12-05T10:11:00.000Z', 'sdk-cli'),
+  ];
+  const shown = nativeOnly(rows, runs, 'claude');
+  assert.deepEqual(
+    shown.map((message) => message.id),
+    ['before', 'terminal-during-brash', 'during-review'],
+  );
+  // Codex rows carry no entrypoint, so the run window alone hides them.
+  assert.deepEqual(
+    nativeOnly(
+      rows.map((message) => ({ ...message, entrypoint: null })),
+      runs,
+      'claude',
+    ).map((message) => message.id),
+    ['before', 'during-review'],
+  );
+  assert.deepEqual(
+    mergeTimeline(runs, shown).map((entry) =>
+      entry.kind === 'run' ? entry.run.id : entry.message.id,
+    ),
+    ['before', 'r1', 'terminal-during-brash', 'review', 'during-review', 'r2'],
+  );
+});

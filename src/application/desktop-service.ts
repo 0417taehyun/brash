@@ -3,8 +3,12 @@ import type { SelectedSkill } from './provider.js';
 import type { ComposerOptions, ModelOption } from '../contracts/composer.js';
 import { parseHandoffBrief, parseHandoffSource } from '../contracts/handoff.js';
 import type { HandoffDraft, HandoffSource } from '../contracts/handoff.js';
-import type { HistoryMessage } from '../contracts/history.js';
-import type { HistoryProvider } from '../contracts/history.js';
+import type {
+  HistoryMessage,
+  HistoryProvider,
+  HistoryTimeline,
+  HistoryTimelineCursor,
+} from '../contracts/history.js';
 import { resolveA2uiAction } from '../contracts/a2ui.js';
 import { a2uiInstructions } from './a2ui-prompt.js';
 import type { DesktopDependencies, SessionStore, ReviewSnapshot } from './desktop-ports.js';
@@ -187,6 +191,17 @@ export class DesktopService {
   }
   historyRead(provider: HistoryProvider, id: string, cursor: string | null) {
     return this.dependencies.history.read(provider, id, cursor);
+  }
+  /** The bound conversation's native record, for one timeline with Brash's runs. */
+  timeline(sessionId: string, cursor: HistoryTimelineCursor | null): Promise<HistoryTimeline> {
+    const s = this.getSession(sessionId);
+    if (!s.nativeSession) throw new Error('CLI 대화에 연결되지 않은 대화입니다.');
+    return this.dependencies.history.timeline(
+      s.provider,
+      s.nativeSession.id,
+      s.workspacePath,
+      cursor,
+    );
   }
   async prepareHandoff(input: HandoffSource, targetProvider: Provider): Promise<HandoffDraft> {
     const source = parseHandoffSource(input);

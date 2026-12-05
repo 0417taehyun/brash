@@ -1,7 +1,13 @@
 import type { HistoryEvidencePage } from '../contracts/history-evidence.js';
 import type { ModelOption, SkillOption } from '../contracts/composer.js';
 import type { Provider } from '../contracts/desktop.js';
-import type { HistoryPage, HistoryProvider, HistoryTranscript } from '../contracts/history.js';
+import type {
+  HistoryPage,
+  HistoryProvider,
+  HistoryTimeline,
+  HistoryTimelineCursor,
+  HistoryTranscript,
+} from '../contracts/history.js';
 import type {
   Artifact,
   ArtifactContent,
@@ -17,6 +23,13 @@ export interface HistoryReader {
   read(provider: HistoryProvider, id: string, cursor: string | null): Promise<HistoryTranscript>;
   /** Lets `read` find a native session Brash has just bound a conversation to. */
   bind(provider: HistoryProvider, id: string): void;
+  /** The record's messages in time order; a cursor from an earlier call returns only what was added. */
+  timeline(
+    provider: HistoryProvider,
+    id: string,
+    projectPath: string,
+    cursor: HistoryTimelineCursor | null,
+  ): Promise<HistoryTimeline>;
   close(): Promise<void>;
 }
 

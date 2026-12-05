@@ -25,6 +25,23 @@ export type HistoryTranscript = {
   nextCursor: string | null;
   notices: string[];
 };
+/** A message of the native record, placed in time for one timeline with the Brash conversation. */
+export type HistoryTimelineMessage = HistoryMessage & {
+  /** The row's time; a row without one takes the time of the row before it. */
+  at: string;
+  /** Claude Code's `entrypoint` (`cli` is a terminal); null when the record has none (Codex). */
+  entrypoint: string | null;
+};
+/** Where the renderer's copy of a timeline ends: the read's generation and how many messages it holds. */
+export type HistoryTimelineCursor = { generation: string; count: number };
+export type HistoryTimeline = {
+  /** Changes when the record had to be read again from its start. */
+  generation: string;
+  /** Index of `messages[0]` in the whole timeline: 0 replaces, more appends. */
+  start: number;
+  messages: HistoryTimelineMessage[];
+  notices: string[];
+};
 function record(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
@@ -64,17 +81,53 @@ export function parseHistoryPage(value: unknown): HistoryPage {
     throw new Error('Invalid history list');
   return { sessions: value.sessions, nextCursor: value.nextCursor, notices: value.notices };
 }
-export function parseHistoryTranscript(value: unknown): HistoryTranscript {
+export function parseHistoryTimelineCursor(value: unknown): HistoryTimelineCursor | null {
+  if (value === null) return null;
   if (
     !record(value) ||
-    !isHistorySession(value.session) ||
+    !string(value.generation) ||
+    !value.generation.length ||
+    value.generation.length > 100 ||
+    typeof value.count !== 'number' ||
+    !Number.isSafeInteger(value.count) ||
+    value.count < 0
+  )
+    throw new Error('Invalid timeline cursor');
+  return { generation: value.generation, count: value.count };
+}
+export function parseHistoryTimeline(value: unknown): HistoryTimeline {
+  if (
+    !record(value) ||
+    !string(value.generation) ||
+    typeof value.start !== 'number' ||
+    !Number.isSafeInteger(value.start) ||
+    value.start < 0 ||
     !Array.isArray(value.messages) ||
-    !nullableString(value.nextCursor) ||
     !Array.isArray(value.notices) ||
     !value.notices.every(string)
   )
-    throw new Error('Invalid history transcript');
-  const messages: HistoryMessage[] = value.messages.map((message) => {
+    throw new Error('Invalid history timeline');
+  const raws = value.messages;
+  const messages = parseMessages(raws).map((message, index) => {
+    const raw: unknown = raws[index];
+    if (
+      !record(raw) ||
+      !string(raw.at) ||
+      !Number.isFinite(Date.parse(raw.at)) ||
+      !nullableString(raw.entrypoint)
+    )
+      throw new Error('Invalid timeline message');
+    return { ...message, at: raw.at, entrypoint: raw.entrypoint };
+  });
+  return {
+    generation: value.generation,
+    start: value.start,
+    messages,
+    notices: value.notices,
+  };
+}
+function parseMessages(values: unknown[]): HistoryMessage[] {
+  return values.map((message) => {
     if (
       !record(message) ||
       !string(message.id) ||
@@ -92,9 +145,20 @@ export function parseHistoryTranscript(value: unknown): HistoryTranscript {
       ...(message.isCompactSummary === true ? { isCompactSummary: true } : {}),
     };
   });
+}
+export function parseHistoryTranscript(value: unknown): HistoryTranscript {
+  if (
+    !record(value) ||
+    !isHistorySession(value.session) ||
+    !Array.isArray(value.messages) ||
+    !nullableString(value.nextCursor) ||
+    !Array.isArray(value.notices) ||
+    !value.notices.every(string)
+  )
+    throw new Error('Invalid history transcript');
   return {
     session: value.session,
-    messages,
+    messages: parseMessages(value.messages),
     nextCursor: value.nextCursor,
     notices: value.notices,
   };

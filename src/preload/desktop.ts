@@ -2,7 +2,11 @@ import { parseHistoryEvidence } from '../contracts/history-evidence.js';
 import { parseHandoffDraft } from '../contracts/handoff.js';
 import { parseMemoryEntry, parseMemoryList } from '../contracts/memory.js';
 import { parseComposerOptions } from '../contracts/composer.js';
-import { parseHistoryPage, parseHistoryTranscript } from '../contracts/history.js';
+import {
+  parseHistoryPage,
+  parseHistoryTimeline,
+  parseHistoryTranscript,
+} from '../contracts/history.js';
 import { contextBridge, ipcRenderer } from 'electron';
 import {
   isAttachment,
@@ -58,6 +62,8 @@ const bridge: DesktopBridge = {
     parseHistoryPage(await ipcRenderer.invoke('brash:historyList', provider, cursor)),
   historyRead: async (provider, id, cursor) =>
     parseHistoryTranscript(await ipcRenderer.invoke('brash:historyRead', provider, id, cursor)),
+  sessionTimeline: async (id, cursor) =>
+    parseHistoryTimeline(await ipcRenderer.invoke('brash:sessionTimeline', id, cursor)),
   snapshot: async () => parseState(await ipcRenderer.invoke('brash:snapshot')),
   openProject: async (provider, locale) => {
     const result: unknown = await ipcRenderer.invoke('brash:openProject', provider, locale);

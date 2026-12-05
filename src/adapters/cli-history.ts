@@ -1,4 +1,4 @@
-import { readClaudeHistoryEvidence } from './claude-history-evidence.js';
+import { readClaudeHistoryEvidence, readClaudeRecord } from './claude-history-evidence.js';
 import {
   brashTypedText,
   claudeRowKind,
@@ -14,6 +14,7 @@ import type {
   HistorySession,
   HistoryPage,
   HistoryMessage,
+  HistoryTimelineMessage,
   HistoryTranscript,
 } from '../contracts/history.js';
 import { isRecord } from '../contracts/desktop.js';
@@ -23,6 +24,11 @@ import type { HistoryMethod } from './codex-history.js';
 
 type Sources = {
   claudeEvidence?: (session: HistorySession) => Promise<unknown[]>;
+  claudeRecord?: (
+    projectPath: string,
+    id: string,
+    from: number,
+  ) => Promise<{ size: number; bytes: Buffer }>;
   claudeList: (options: { limit: number; offset: number }) => Promise<unknown>;
   claudeInfo: (id: string) => Promise<unknown>;
   claudeMessages: (id: string, options: { limit: number; offset: number }) => Promise<unknown>;
@@ -33,6 +39,7 @@ function installedSources(): Sources {
   const codex = createCodexHistorySource();
   return {
     claudeEvidence: readClaudeHistoryEvidence,
+    claudeRecord: readClaudeRecord,
     claudeList: (options) => listSessions({ ...options, includeProgrammatic: true }),
     claudeInfo: (id) => getSessionInfo(id),
     claudeMessages: (id, options) => getSessionMessages(id, options),
@@ -213,6 +220,64 @@ function boundMessages(messages: HistoryMessage[], notices: string[]): HistoryMe
   return result;
 }
 
+const clip = (value: string) =>
+  value.length > 20000
+    ? `${value.slice(0, 20000).replace(/[\uD800-\uDBFF]$/, '')}\n[표시 한도로 일부 생략됨]`
+    : value;
+/** One native record read so far: Claude by byte offset, Codex by the item ids already seen. */
+type Timeline = {
+  generation: string;
+  messages: HistoryTimelineMessage[];
+  ids: Set<string>;
+  // The last row's time, for a row without one.
+  at: string;
+  offset: number;
+  // The bytes just before `offset`: when they change, the record was rewritten.
+  check: Buffer;
+  skipped: number;
+};
+const emptyTimeline = (): Timeline => ({
+  generation: randomUUID(),
+  messages: [],
+  ids: new Set(),
+  at: new Date(0).toISOString(),
+  offset: 0,
+  check: Buffer.alloc(0),
+  skipped: 0,
+});
+// Every branch of the record, in the order it was written: a terminal and Brash can each have
+// continued the session on its own branch.
+function claudeTimelineRow(state: Timeline, line: string) {
+  if (!line.trim()) return;
+  let row: unknown;
+  try {
+    row = JSON.parse(line);
+  } catch {
+    state.skipped++;
+    return;
+  }
+  if (!isRecord(row)) return;
+  if (typeof row.timestamp === 'string' && Number.isFinite(Date.parse(row.timestamp)))
+    state.at = new Date(row.timestamp).toISOString();
+  if ((row.type !== 'user' && row.type !== 'assistant') || row.isSidechain === true) return;
+  if (typeof row.uuid !== 'string' || state.ids.has(row.uuid)) return;
+  state.ids.add(row.uuid);
+  let shown: HistoryMessage[];
+  try {
+    shown = claudeMessage(row);
+  } catch {
+    state.skipped++;
+    return;
+  }
+  const entrypoint = typeof row.entrypoint === 'string' ? row.entrypoint.slice(0, 100) : null;
+  for (const message of shown)
+    state.messages.push({ ...message, text: clip(message.text), at: state.at, entrypoint });
+}
+function codexKey(entry: unknown): string {
+  const wrapper = object(entry);
+  return `${text(wrapper.turnId, 200)}:${text(object(wrapper.item).id, 200)}`;
+}
+
 export function createHistoryReader(
   sources: Sources = installedSources(),
   persistedBindings: readonly { provider: HistoryProvider; id: string }[] = [],
@@ -223,6 +288,73 @@ export function createHistoryReader(
     persistedBindings.map((binding) => `${binding.provider}:${sessionId(binding.id)}`),
   );
   const cursors = new Map<string, Cursor>();
+  // Each record's read so far; a refresh reads only what was added.
+  const timelines = new Map<string, Promise<Timeline>>();
+  const readClaudeTimeline = async (
+    state: Timeline,
+    projectPath: string,
+    id: string,
+  ): Promise<Timeline> => {
+    if (!sources.claudeRecord) throw new Error('Claude 원본 기록을 읽을 수 없습니다.');
+    const from = state.offset - state.check.length;
+    const { size, bytes } = await sources.claudeRecord(projectPath, id, from);
+    // A shorter or rewritten record is read again from its start.
+    if (
+      state.offset &&
+      (size < state.offset || !bytes.subarray(0, state.check.length).equals(state.check))
+    )
+      return readClaudeTimeline(emptyTimeline(), projectPath, id);
+    const added = bytes.subarray(state.check.length);
+    // A line still being written is read next time, whole.
+    const end = added.lastIndexOf(10);
+    if (end < 0) return state;
+    for (const line of added
+      .subarray(0, end + 1)
+      .toString('utf8')
+      .split('\n'))
+      claudeTimelineRow(state, line);
+    state.offset += end + 1;
+    state.check = Buffer.from(
+      bytes.subarray(Math.max(0, state.offset - from - 256), state.offset - from),
+    );
+    return state;
+  };
+  const readCodexTimeline = async (state: Timeline, id: string): Promise<Timeline> => {
+    // Newest first, until an item already read: the items after it are new.
+    const fresh: unknown[] = [];
+    let cursor: string | null = null;
+    for (let count = 0; count < 100; count++) {
+      const response = object(
+        await sources.codex('thread/items/list', {
+          threadId: id,
+          cursor,
+          limit: 100,
+          sortDirection: 'desc',
+        }),
+      );
+      const entries = rows(response.data, 100);
+      const known = entries.findIndex((entry) => state.ids.has(codexKey(entry)));
+      fresh.push(...(known < 0 ? entries : entries.slice(0, known)));
+      cursor = nativeCursor(response.nextCursor);
+      if (known >= 0 || !cursor) break;
+    }
+    for (const entry of fresh.reverse()) {
+      state.ids.add(codexKey(entry));
+      const wrapper = object(entry);
+      const time = wrapper.startedAtMs ?? wrapper.completedAtMs;
+      if (typeof time === 'number' && Number.isFinite(new Date(time).getTime()))
+        state.at = new Date(time).toISOString();
+      for (const message of codexMessage(entry))
+        if (message.role !== 'notice')
+          state.messages.push({
+            ...message,
+            text: clip(message.text),
+            at: state.at,
+            entrypoint: null,
+          });
+    }
+    return state;
+  };
   const issue = (provider: HistoryProvider, id: string | null, position: Position): string => {
     const token = randomUUID();
     cursors.set(token, { provider, id, position });
@@ -259,6 +391,37 @@ export function createHistoryReader(
     },
     bind: (provider, id) => {
       bound.add(`${provider}:${sessionId(id)}`);
+    },
+    timeline: async (provider, id, projectPath, cursor) => {
+      if (closed) throw new Error('기록 읽기가 종료되었습니다.');
+      const key = `${provider}:${sessionId(id)}`;
+      // One read at a time per record; a failed read leaves the last good one for the next.
+      const before = timelines.get(key) ?? Promise.resolve(emptyTimeline());
+      const after = before.then((state) =>
+        provider === 'claude'
+          ? readClaudeTimeline(state, projectPath, id)
+          : readCodexTimeline(state, id),
+      );
+      timelines.delete(key);
+      timelines.set(
+        key,
+        after.catch(() => before),
+      );
+      if (timelines.size > 16) {
+        const oldest = timelines.keys().next().value;
+        if (oldest) timelines.delete(oldest);
+      }
+      const state = await after;
+      const start =
+        cursor?.generation === state.generation && cursor.count <= state.messages.length
+          ? cursor.count
+          : 0;
+      return {
+        generation: state.generation,
+        start,
+        messages: state.messages.slice(start),
+        notices: state.skipped ? [`읽지 못한 원본 기록 ${state.skipped}행은 건너뛰었습니다.`] : [],
+      };
     },
     list: async (provider, token) =>
       parseHistoryPage(

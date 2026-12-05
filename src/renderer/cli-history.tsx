@@ -13,7 +13,13 @@ import { IconButton } from '@astryxdesign/core/IconButton';
 import { Icon } from '@astryxdesign/core/Icon';
 import { ArrowPathIcon } from '@heroicons/react/24/outline';
 import type { DesktopBridge } from '../contracts/desktop.js';
-import type { HistoryMessage, HistoryProvider, HistorySession } from '../contracts/history.js';
+import type {
+  HistoryMessage,
+  HistoryProvider,
+  HistorySession,
+  HistoryTimelineCursor,
+  HistoryTimelineMessage,
+} from '../contracts/history.js';
 import { LongMessage } from './long-message.js';
 import { markdownPlugins, userMarkdownPlugins } from './markdown-plugins.js';
 
@@ -115,6 +121,135 @@ export function useCliHistory(bridge: DesktopBridge | undefined) {
     };
   }, [load]);
   return { sources, load };
+}
+
+/** One message of a native record; `origin` says in words where it came from. */
+export function HistoryMessageView({
+  message,
+  provider,
+  origin,
+}: {
+  message: HistoryMessage;
+  provider: HistoryProvider;
+  origin?: string;
+}) {
+  if (message.role === 'notice')
+    return (
+      <Collapsible
+        trigger={
+          <Text type="supporting">
+            {t('기록 안내', 'History note')} · {message.text.split('\n')[0]?.slice(0, 100)}
+          </Text>
+        }
+        defaultIsOpen={false}
+      >
+        <VStack paddingBlock={3}>
+          <Text type="code">{message.text}</Text>
+        </VStack>
+      </Collapsible>
+    );
+  const name =
+    message.role === 'assistant'
+      ? names[provider]
+      : message.isCompactSummary
+        ? t('이전 대화 요약 · 자동 삽입', 'Earlier conversation summary · added automatically')
+        : t('사용자', 'You');
+  return (
+    <ChatMessage sender={message.role} name={origin ? `${name} · ${origin}` : name}>
+      <ChatMessageBubble variant={message.role === 'assistant' ? 'ghost' : 'filled'}>
+        {message.role === 'assistant' ? (
+          markdown(message.text)
+        ) : (
+          <LongMessage
+            text={message.text}
+            isFoldedAlways={message.isCompactSummary === true}
+            render={userMarkdown}
+          />
+        )}
+      </ChatMessageBubble>
+    </ChatMessage>
+  );
+}
+
+type NativeTimeline = {
+  sessionId: string;
+  messages: HistoryTimelineMessage[];
+  notices: string[];
+  status: 'loading' | 'ready' | 'error';
+  error: string;
+};
+/**
+ * The bound conversation's native record, read again every 2 seconds while it is open; each read
+ * brings only what was added. A failed read keeps the last messages and says why.
+ */
+export function useNativeTimeline(
+  bridge: DesktopBridge | undefined,
+  sessionId: string | null,
+  isBound: boolean,
+): NativeTimeline {
+  const [state, setState] = useState<NativeTimeline>({
+    sessionId: '',
+    messages: [],
+    notices: [],
+    status: 'loading',
+    error: '',
+  });
+  useEffect(() => {
+    if (!bridge || !sessionId || !isBound) return;
+    let active = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let messages: HistoryTimelineMessage[] = [];
+    let cursor: HistoryTimelineCursor | null = null;
+    const read = async () => {
+      try {
+        const page = await bridge.sessionTimeline(sessionId, cursor);
+        if (!active) return;
+        const changed = page.start === 0 || page.messages.length > 0;
+        messages = [...messages.slice(0, page.start), ...page.messages];
+        cursor = { generation: page.generation, count: messages.length };
+        setState((previous) =>
+          previous.sessionId === sessionId &&
+          previous.status === 'ready' &&
+          !changed &&
+          previous.notices.join('\n') === page.notices.join('\n')
+            ? previous
+            : {
+                sessionId,
+                messages,
+                notices: page.notices,
+                status: 'ready',
+                error: '',
+              },
+        );
+      } catch (cause) {
+        if (active)
+          setState((previous) => ({
+            ...(previous.sessionId === sessionId
+              ? previous
+              : { sessionId, messages: [], notices: [] }),
+            status: 'error',
+            error: errorText(cause),
+          }));
+      } finally {
+        if (active) timer = setTimeout(() => void read(), 2000);
+      }
+    };
+    void read();
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [bridge, sessionId, isBound]);
+  return state.sessionId === sessionId
+    ? state
+    : {
+        ...state,
+        sessionId: sessionId ?? '',
+        messages: [],
+        notices: [],
+        status: 'loading',
+        error: '',
+      };
 }
 
 export function CliHistoryTranscript({
@@ -285,50 +420,9 @@ export function CliHistoryTranscript({
           )}
         </Text>
       )}
-      {messages.map((message) =>
-        message.role === 'notice' ? (
-          <Collapsible
-            key={message.id}
-            trigger={
-              <Text type="supporting">
-                {t('기록 안내', 'History note')} · {message.text.split('\n')[0]?.slice(0, 100)}
-              </Text>
-            }
-            defaultIsOpen={false}
-          >
-            <VStack paddingBlock={3}>
-              <Text type="code">{message.text}</Text>
-            </VStack>
-          </Collapsible>
-        ) : (
-          <ChatMessage
-            key={message.id}
-            sender={message.role}
-            name={
-              message.role === 'assistant'
-                ? names[session.provider]
-                : message.isCompactSummary
-                  ? t(
-                      '이전 대화 요약 · 자동 삽입',
-                      'Earlier conversation summary · added automatically',
-                    )
-                  : t('사용자', 'You')
-            }
-          >
-            <ChatMessageBubble variant={message.role === 'assistant' ? 'ghost' : 'filled'}>
-              {message.role === 'assistant' ? (
-                markdown(message.text)
-              ) : (
-                <LongMessage
-                  text={message.text}
-                  isFoldedAlways={message.isCompactSummary === true}
-                  render={userMarkdown}
-                />
-              )}
-            </ChatMessageBubble>
-          </ChatMessage>
-        ),
-      )}
+      {messages.map((message) => (
+        <HistoryMessageView key={message.id} message={message} provider={session.provider} />
+      ))}
       {status === 'loading' && (
         <Text role="status">{t('대화 기록을 읽고 있습니다…', 'Loading transcript…')}</Text>
       )}

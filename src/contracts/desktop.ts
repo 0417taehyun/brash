@@ -4,7 +4,13 @@ import type { HistoryEvidence } from './history-evidence.js';
 import type { MemoryBridge } from './memory.js';
 import { isPermissionMode } from './composer.js';
 import type { ComposerOptions, PermissionMode } from './composer.js';
-import type { HistoryPage, HistoryProvider, HistoryTranscript } from './history.js';
+import type {
+  HistoryPage,
+  HistoryProvider,
+  HistoryTimeline,
+  HistoryTimelineCursor,
+  HistoryTranscript,
+} from './history.js';
 import type { A2uiReference } from './a2ui.js';
 export type Provider = 'claude' | 'codex';
 export type Attachment = {
@@ -131,6 +137,11 @@ export type DesktopBridge = MemoryBridge &
       id: string,
       cursor: string | null,
     ): Promise<HistoryTranscript>;
+    /** The bound conversation's native record since `cursor`. */
+    sessionTimeline(
+      sessionId: string,
+      cursor: HistoryTimelineCursor | null,
+    ): Promise<HistoryTimeline>;
     resumeHistory: (provider: Provider, id: string) => Promise<string>;
     snapshot: () => Promise<DesktopState>;
     openProject: (provider: Provider, locale?: 'ko' | 'en') => Promise<string | null>;

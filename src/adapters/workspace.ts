@@ -51,6 +51,34 @@ export async function readCanonicalFile(root: string, name: string, max = limit)
     await handle.close();
   }
 }
+/** A canonical file's bytes from `from` to its end and its size, so a growing record is read once. */
+export async function readCanonicalTail(
+  root: string,
+  name: string,
+  from: number,
+  max: number,
+): Promise<{ size: number; bytes: Buffer }> {
+  const path = resolve(root, name);
+  if (!contained(root, path)) throw new Error('Resource outside preview scope.');
+  const handle = await open(path, constants.O_RDONLY | noSymlinks);
+  try {
+    const info = await handle.stat();
+    if (!info.isFile()) throw new Error('일반 파일만 읽을 수 있습니다.');
+    if (info.size < from) return { size: info.size, bytes: Buffer.alloc(0) };
+    const length = info.size - from;
+    if (length > max) throw new Error(`기록은 한 번에 ${max / 1024 / 1024} MB까지 읽습니다.`);
+    const bytes = Buffer.alloc(length);
+    let read = 0;
+    while (read < length) {
+      const { bytesRead } = await handle.read(bytes, read, length - read, from + read);
+      if (!bytesRead) break;
+      read += bytesRead;
+    }
+    return { size: from + read, bytes: bytes.subarray(0, read) };
+  } finally {
+    await handle.close();
+  }
+}
 function kindFor(name: string): Artifact['kind'] | null {
   const ext = extname(name).toLowerCase();
   if (ext === '.html' || ext === '.htm') return 'html';

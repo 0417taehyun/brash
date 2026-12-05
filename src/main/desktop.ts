@@ -3,7 +3,7 @@ import { ArtifactPreviews } from '../adapters/artifact-preview.js';
 import { MemoryService } from '../application/memory-service.js';
 import { MemoryStore } from '../adapters/memory-store.js';
 import { parseMemorySave } from '../contracts/memory.js';
-import { parseHistoryCursor } from '../contracts/history.js';
+import { parseHistoryCursor, parseHistoryTimelineCursor } from '../contracts/history.js';
 import { app, BrowserWindow, dialog, ipcMain, protocol, session } from 'electron';
 import type { IpcMainInvokeEvent } from 'electron';
 import { readFile } from 'node:fs/promises';
@@ -160,6 +160,10 @@ function registerIpc() {
     });
     const path = selected.filePaths[0];
     return selected.canceled || !path ? null : api.create(provider, path);
+  });
+  ipcMain.handle('brash:sessionTimeline', (event, id: unknown, cursor: unknown) => {
+    const api = verified(event);
+    return api.timeline(selectedSession(api, id).id, parseHistoryTimelineCursor(cursor));
   });
   ipcMain.handle('brash:send', (event, value: unknown) => verified(event).send(parseSend(value)));
   ipcMain.handle('brash:attach', async (event, value: unknown, locale: unknown) => {

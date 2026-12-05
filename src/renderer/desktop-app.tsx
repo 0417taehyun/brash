@@ -2,7 +2,14 @@ import { t, useLocale } from './locale.js';
 // Adapted from Astryx ai-chat template. Copyright Meta Platforms, Inc. and affiliates.
 import { useEffect, useRef, useState } from 'react';
 import { A2uiReply } from './a2ui-reply.js';
-import { CliHistoryTranscript, useCliHistory, userMarkdown } from './cli-history.js';
+import {
+  CliHistoryTranscript,
+  HistoryMessageView,
+  useCliHistory,
+  useNativeTimeline,
+  userMarkdown,
+} from './cli-history.js';
+import { mergeTimeline, nativeOnly } from './timeline-model.js';
 import { ProjectNavigation } from './project-navigation.js';
 import { ArtifactViewer } from './session-viewer.js';
 import { LiveObservation } from './live-observation.js';
@@ -455,6 +462,23 @@ export default function DesktopApp() {
     };
   }, [bridge]);
   const session = state?.sessions.find((item) => item.id === activeId) ?? state?.sessions[0];
+  const nativeTimeline = useNativeTimeline(
+    bridge,
+    session?.id ?? null,
+    Boolean(session?.nativeSession),
+  );
+  // Brash's runs and the messages written elsewhere (a terminal) in one time order, newest last.
+  const [limits, setLimits] = useState<Record<string, number>>({});
+  const entries = session
+    ? mergeTimeline(
+        session.runs,
+        session.nativeSession
+          ? nativeOnly(nativeTimeline.messages, session.runs, session.provider)
+          : [],
+      )
+    : [];
+  const limit = (session && limits[session.id]) || 40;
+  const shown = entries.slice(-limit);
   const memorySession = historySession
     ? (state?.sessions.find(
         (item) =>
@@ -799,27 +823,15 @@ export default function DesktopApp() {
               </Collapsible>
             </VStack>
           )}
-          {session.nativeSession && (
-            <Collapsible
-              key={session.id}
-              trigger={
-                <Text weight="semibold">{t('이전 CLI 대화', 'Previous CLI conversation')}</Text>
-              }
-              defaultIsOpen={false}
-            >
-              <CliHistoryTranscript
-                key={`${session.provider}:${session.nativeSession.id}`}
-                bridge={bridge}
-                session={{
-                  id: session.nativeSession.id,
-                  provider: session.provider,
-                  title: session.title,
-                  projectPath: session.workspacePath,
-                  updatedAt: session.createdAt,
-                  archived: false,
-                }}
-              />
-            </Collapsible>
+          {entries.length > shown.length && (
+            <Button
+              label={t('이전 메시지 더 보기', 'Show earlier messages')}
+              variant="secondary"
+              onClick={() => setLimits((previous) => ({ ...previous, [session.id]: limit + 40 }))}
+            />
+          )}
+          {session.nativeSession && nativeTimeline.status === 'loading' && (
+            <Text role="status">{t('CLI 기록을 읽고 있습니다…', 'Reading the CLI record…')}</Text>
           )}
           {!session.runs.length && !session.nativeSession && (
             <VStack gap={4} paddingBlock={6}>
@@ -860,7 +872,22 @@ export default function DesktopApp() {
               </Small>
             </VStack>
           )}
-          {session.runs.map((run, index) => {
+          {shown.map((entry) => {
+            if (entry.kind === 'native')
+              return (
+                <HistoryMessageView
+                  key={`native:${entry.message.id}`}
+                  message={entry.message}
+                  provider={session.provider}
+                  origin={
+                    entry.message.entrypoint === 'cli'
+                      ? t('터미널에서', 'From the terminal')
+                      : t('CLI 기록에서', 'From the CLI record')
+                  }
+                />
+              );
+            const { run } = entry;
+            const index = session.runs.indexOf(run);
             const message = session.messages.find((item) => item.runId === run.id);
             return (
               <VStack gap={5} key={run.id}>
