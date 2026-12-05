@@ -60,7 +60,7 @@ The preload exports named session, attachment, message, approval, cancellation, 
 
 Artifact reads and attachment opens use Darwin `O_NOFOLLOW_ANY`, rejecting symlinks in every path component at open time. CI runs on Ubuntu and macOS but does not start the app, so it does not certify this guarantee.
 
-Implementation tools: Claude is limited to file reads, writes, edits and questions, with host approvals; Codex uses workspace-write with untrusted approvals. Reviewers receive copied files and sent attachments, not the writable workspace, and Claude reviewers have read tools only. This is capability restriction, not OS isolation.
+Implementation runs behave as the CLI does: Claude loads the user, project and local settings (CLAUDE.md, permissions, MCP servers, hooks, skills and slash commands) with the `claude_code` system prompt, and Codex starts without sandbox, approval, MCP or hook overrides, so `config.toml` decides. Brash adds no tool, turn or time limit of its own; every ask the user's settings leave open comes to the host approval with the tool name and its key input, and commands run inside the Provider CLI, never through a Brash IPC. Claude starts in the conversation's permission mode: the one chosen in the composer, else `permissions.defaultMode` from local, project, then user settings (managed settings are not read), else `default`; `allowDangerouslySkipPermissions` is set only when that mode is `bypassPermissions`. Reviews and diagram explanations keep Brash's limits: reviewers receive copied files and sent attachments, not the writable workspace; Claude reviewers have read tools only and Codex reviewers a read-only sandbox, with settings, MCP and hooks off and a 10-minute limit. This is capability restriction, not OS isolation.
 
 Store failures before execution roll back pending state; a failed approval save keeps the request for retry. Cancellation is confirmed only after the Provider runner's cleanup succeeds.
 
@@ -80,7 +80,7 @@ Viewer and Observability work on history before any resume. For Claude, the regi
 
 ## Composer
 
-Model and skill catalogs come from the installed CLIs' metadata APIs and start no turn. Send validates model and effort against discovered options and resolves an opaque skill ID in the owning Provider and workspace; runs record what was requested. Claude skills use native slash dispatch with hooks and inline shell expansion disabled; Codex receives a typed skill input. A listed skill is not proof of entitlement or compatibility.
+Model and skill catalogs come from the installed CLIs' metadata APIs and start no turn. Send validates model and effort against discovered options and resolves an opaque skill ID in the owning Provider and workspace; runs record what was requested. Claude skills use native slash dispatch under the user's settings, and a typed `/name` that is not in the list is sent to Claude Code as typed, which rejects names it does not know; Codex receives a typed skill input for a listed name and plain text otherwise. The composer offers Claude's permission modes (`default`, `acceptEdits`, `plan`, `bypassPermissions`) per conversation, with a written warning for `bypassPermissions`; Codex has no mode control. A listed skill is not proof of entitlement or compatibility.
 
 A user may prepare an editable brief and start a new conversation with the other Provider. The source binding stays intact, and the brief is a bounded excerpt, not a generated summary.
 

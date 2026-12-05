@@ -53,7 +53,8 @@ Relations: Workspace → App Session → Run → Event. A Run links to a Native 
 - Native Resume / 원래 대화 재개: running a new turn on the stored conversation ID. Reading history and preparing to resume call no model.
 - Historical Evidence / 기존 실행 근거: tool requests, results, IDs, times and HTML references found in CLI history. For Claude it may include precompaction records and branches, which the screen does not label; it never becomes an app Run.
 - Model Selection / 모델 선택 and Reasoning Effort / 추론 수준: a model ID and effort the Provider currently offers, or the CLI default. Effort values differ by model, and a listed model is not proof of access.
-- Skill Invocation / 스킬 실행: asking the Provider to run a chosen skill through its own skill input. The `/` picker is shared UI, not text substitution.
+- Skill Invocation / 스킬 실행: asking the Provider to run a skill through its own skill input, picked from the `/` list or typed as `/name`. The picker is shared UI, not text substitution.
+- Permission Mode / 권한 모드: the Claude Code mode a run starts in (`default`, `acceptEdits`, `plan`, `bypassPermissions`), chosen per conversation in the composer or taken from the user's `permissions.defaultMode`, else `default`. It decides which tool calls ask; Brash only shows the asks. Codex has none: its `config.toml` decides.
 - Provider Handoff / 다른 에이전트로 이어가기: an editable context excerpt sent to a new conversation with the other Provider, leaving the original intact. Not a resume, a generated summary or a full copy.
 
 ## Viewer
