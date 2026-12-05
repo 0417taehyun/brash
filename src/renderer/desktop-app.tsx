@@ -411,6 +411,11 @@ function RunMessage({
               {t('앱·CLI 메시지:', 'App/CLI message:')} {retryError}
             </Text>
           )}
+          {run.answeredElsewhere && (
+            <Text role="status">
+              {t('Codex 요청에 다른 곳에서 답했습니다.', 'A Codex request was answered elsewhere.')}
+            </Text>
+          )}
           {run.interaction && (
             <RequestForm
               key={run.interaction.id}
@@ -784,12 +789,14 @@ export default function DesktopApp() {
             }
             headerContext={
               <Small>
-                {activeRun
-                  ? runLabels()[activeRun.status]
-                  : t(
-                      '첨부: 이미지 20 MB · 기타 50 MB',
-                      'Attachments: images 20 MB · other files 50 MB',
-                    )}
+                {activeRun?.status === 'running' && activeRun.queued
+                  ? t('앞 턴이 끝나면 이어서 보냅니다', 'Sends when the turn in progress ends')
+                  : activeRun
+                    ? runLabels()[activeRun.status]
+                    : t(
+                        '첨부: 이미지 20 MB · 기타 50 MB',
+                        'Attachments: images 20 MB · other files 50 MB',
+                      )}
               </Small>
             }
             drawer={

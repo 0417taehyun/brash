@@ -16,6 +16,8 @@ export type ProviderEvent =
   // The native session or thread a new implementation run created, as soon as it is known, so its
   // conversation can be bound to it however the run ends.
   | { type: 'session'; id: string }
+  // Codex holds the message until the turn in progress (from another client) ends, then sends it.
+  | { type: 'queued'; queued: boolean }
   | {
       type: 'observation';
       nativeId: string;
@@ -45,7 +47,8 @@ export type ProviderInput = {
   permissionMode?: PermissionMode;
   signal: AbortSignal;
   onEvent: (event: ProviderEvent) => void;
-  interact: (request: Interaction) => Promise<InteractionAnswer>;
+  // `withdrawn` aborts when another client sharing the conversation answered first.
+  interact: (request: Interaction, withdrawn?: AbortSignal) => Promise<InteractionAnswer>;
 };
 export type ProviderResult = {
   status: 'completed' | 'cancelled';

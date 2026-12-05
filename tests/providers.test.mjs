@@ -18,7 +18,10 @@ async function fixture(mode, run) {
       outfile: bundle,
     });
     const executable = path.join(dir, 'codex');
-    await writeFile(executable, `#!${process.execPath}\n${fakeServer(mode)}`);
+    await writeFile(
+      executable,
+      `#!${process.execPath}\n${mode === 'shared' ? `(${fakeProxy})()` : fakeServer(mode)}`,
+    );
     await chmod(executable, 0o700);
     const { runCodex } = await import(pathToFileURL(bundle).href);
     await writeFile(path.join(dir, 'index.html'), '<h1>Review fixture</h1>');
@@ -44,6 +47,110 @@ ${mode === 'invalid' ? "process.stdout.write('not json\\n');" : mode === 'file-d
 if(m.id===99&&!m.method){fs.writeFileSync('answer.json',JSON.stringify(m.result));send({method:'item/agentMessage/delta',params:{itemId:'a',delta:'done'}});send({method:'item/completed',params:{item:{id:'a',type:'agentMessage',text:'done'}}});send({method:'thread/tokenUsage/updated',params:{tokenUsage:{total:{inputTokens:12,outputTokens:2}}}});send({method:'turn/completed',params:{turn:{status:'completed'}}})}
 if(m.method==='turn/interrupt'){send({id:m.id,result:{}});send({method:'turn/completed',params:{turn:{status:'interrupted'}}})}
 });`;
+}
+// The Codex daemon behind `codex app-server proxy`, which speaks WebSocket over stdio. The first
+// connection queues Brash's message behind the terminal's turn, then dies after a ping; the second
+// answers from the thread's record.
+function fakeProxy() {
+  const fs = require('node:fs');
+  if (process.argv[4] === 'version') {
+    process.stdout.write(JSON.stringify({ status: 'running' }) + '\n');
+    return;
+  }
+  fs.appendFileSync('connections.txt', 'x');
+  const connection = fs.readFileSync('connections.txt', 'utf8').length;
+  const frame = (opcode, body) =>
+    Buffer.concat([
+      body.length < 126
+        ? Buffer.from([0x80 | opcode, body.length])
+        : Buffer.from([0x80 | opcode, 126, body.length >> 8, body.length & 255]),
+      body,
+    ]);
+  const send = (message) => process.stdout.write(frame(1, Buffer.from(JSON.stringify(message))));
+  const receive = (m) => {
+    fs.appendFileSync('methods.txt', `${m.method}\n`);
+    const threadId = m.params?.threadId;
+    if (m.method === 'initialize') send({ id: m.id, result: {} });
+    if (m.method === 'thread/resume')
+      send({
+        id: m.id,
+        result: {
+          thread: { id: threadId, status: { type: connection === 1 ? 'active' : 'idle' } },
+        },
+      });
+    if (m.method === 'thread/queue/add') {
+      const clientId = m.params.clientUserMessageId;
+      send({
+        id: m.id,
+        result: { queuedSubmission: { id: 'queued-1', clientUserMessageId: clientId } },
+      });
+      setTimeout(() => {
+        // The terminal's turn is not Brash's; the queued message then starts its own turn.
+        send({
+          method: 'item/agentMessage/delta',
+          params: { threadId, turnId: 'terminal', itemId: 't', delta: 'terminal' },
+        });
+        send({
+          method: 'turn/completed',
+          params: { threadId, turn: { id: 'terminal', status: 'completed' } },
+        });
+        send({
+          method: 'item/started',
+          params: { threadId, turnId: 'brash', item: { type: 'userMessage', id: 'u', clientId } },
+        });
+        // Another client answers this approval first.
+        send({
+          id: 7,
+          method: 'item/commandExecution/requestApproval',
+          params: { threadId, turnId: 'brash', itemId: 'c', command: 'touch x' },
+        });
+        send({ method: 'serverRequest/resolved', params: { threadId, requestId: 7 } });
+        process.stdout.write(frame(9, Buffer.from('beat')));
+      }, 50);
+    }
+    if (m.method === 'thread/turns/list')
+      send({
+        id: m.id,
+        result: {
+          data: [
+            {
+              id: 'brash',
+              status: 'completed',
+              items: [{ type: 'agentMessage', id: 'a', text: 'after reconnect' }],
+            },
+          ],
+        },
+      });
+  };
+  let buffer = Buffer.alloc(0);
+  let open = false;
+  process.stdin.on('data', (chunk) => {
+    buffer = Buffer.concat([buffer, chunk]);
+    if (!open) {
+      const end = buffer.indexOf('\r\n\r\n');
+      if (end < 0) return;
+      buffer = buffer.subarray(end + 4);
+      open = true;
+      process.stdout.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n\r\n');
+    }
+    while (buffer.length >= 4) {
+      const long = (buffer[1] & 0x7f) === 126;
+      const length = long ? buffer.readUInt16BE(2) : buffer[1] & 0x7f;
+      const at = long ? 4 : 2;
+      if (buffer.length < at + 4 + length) return;
+      const mask = buffer.subarray(at, at + 4);
+      const payload = Buffer.from(
+        buffer.subarray(at + 4, at + 4 + length).map((byte, index) => byte ^ mask[index % 4]),
+      );
+      const opcode = buffer[0] & 0x0f;
+      buffer = buffer.subarray(at + 4 + length);
+      if (opcode === 10) {
+        fs.writeFileSync('pong.txt', payload);
+        process.exit(0);
+      }
+      if (opcode === 1) receive(JSON.parse(payload.toString()));
+    }
+  });
 }
 function input(executable, cwd, overrides = {}) {
   return {
@@ -579,3 +686,41 @@ test('WebSocket client masks what it sends, answers pings and joins fragments', 
   await new Promise((resolve) => setImmediate(resolve));
   assert.match(refused.join(), /refused/);
 });
+
+test('Codex shared server: a busy thread gets the message next, and a lost proxy reconnects', async () =>
+  fixture('shared', async ({ dir, executable, runCodex }) => {
+    const previous = process.env.CODEX_HOME;
+    process.env.CODEX_HOME = dir;
+    try {
+      const events = [];
+      const withdrawn = [];
+      const result = await runCodex(
+        input(executable, dir, {
+          resumeSessionId: nativeId,
+          onEvent: (e) => events.push(e),
+          interact: (request, signal) =>
+            new Promise((_, reject) =>
+              signal.addEventListener('abort', () => {
+                withdrawn.push(request.detail);
+                reject(new Error('withdrawn'));
+              }),
+            ),
+        }),
+      );
+      assert.deepEqual(withdrawn, ['touch x'], 'answered elsewhere, and Brash sent no answer');
+      assert.deepEqual(result, { status: 'completed', text: 'after reconnect' });
+      assert.deepEqual(
+        events.filter((e) => e.type === 'queued').map((e) => e.queued),
+        [true, false],
+      );
+      assert.ok(events.some((e) => e.type === 'tool' && /다시 연결/.test(e.label)));
+      assert.equal(await readFile(path.join(dir, 'pong.txt'), 'utf8'), 'beat');
+      assert.equal(
+        await readFile(path.join(dir, 'methods.txt'), 'utf8'),
+        'initialize\ninitialized\nthread/resume\nthread/queue/add\ninitialize\ninitialized\nthread/resume\nthread/turns/list\n',
+      );
+    } finally {
+      if (previous === undefined) delete process.env.CODEX_HOME;
+      else process.env.CODEX_HOME = previous;
+    }
+  }));

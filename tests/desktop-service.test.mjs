@@ -195,6 +195,35 @@ test('approval requests that arrive together are shown one after another, never 
     await rm(root, { recursive: true, force: true });
   }
 });
+test('a request answered in another client closes here and says so in words', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'brash-service-'));
+  const withdrawn = new AbortController();
+  const ask = (input, id, signal) =>
+    input.interact({ id, kind: 'approval', title: 'Bash', detail: id }, signal);
+  const service = fakeService(root, async (input) => {
+    const elsewhere = ask(input, 'elsewhere', withdrawn.signal).then(
+      () => 'answered here',
+      (error) => error.message,
+    );
+    const next = await ask(input, 'next');
+    return { status: 'completed', text: `${await elsewhere} ${next.decision}` };
+  });
+  try {
+    const id = await service.create('codex', await project(root));
+    service.send({ sessionId: id, text: 'hello', attachmentIds: [] });
+    const run = () => service.snapshot().sessions[0].runs[0];
+    await until(() => run().interaction?.id === 'elsewhere');
+    withdrawn.abort();
+    assert.equal(run().interaction?.id, 'next');
+    assert.equal(run().answeredElsewhere, true);
+    service.respond(run().id, { requestId: 'next', decision: 'allow' });
+    await until(() => run().status === 'completed');
+    assert.equal(run().text, '다른 곳에서 답했습니다. allow');
+  } finally {
+    await service.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
 test('cancellation stays stopping until provider has finished cleanup', async () => {
   const root = await mkdtemp(join(tmpdir(), 'brash-cancel-'));
   let finish;

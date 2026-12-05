@@ -73,6 +73,10 @@ export type Run = {
   interaction: Interaction | null;
   targetVersion: string | null;
   responses?: { question: string; answers: string[] }[];
+  // Codex holds the message until another client's turn ends.
+  queued?: boolean;
+  // A request of this run was answered in another client sharing the conversation.
+  answeredElsewhere?: boolean;
 };
 export type ChatEntry = {
   id: string;
@@ -374,6 +378,8 @@ export function isSession(value: unknown): value is Session {
           (number(r.observationsDropped) &&
             Number.isSafeInteger(r.observationsDropped) &&
             r.observationsDropped >= 0)) &&
+        (r.queued === undefined || typeof r.queued === 'boolean') &&
+        (r.answeredElsewhere === undefined || typeof r.answeredElsewhere === 'boolean') &&
         Array.isArray(r.events) &&
         r.events.every((e) => isRecord(e) && string(e.at) && string(e.label)),
     )

@@ -1,15 +1,21 @@
 import { execFile } from 'node:child_process';
 import type { ChildProcessWithoutNullStreams } from 'node:child_process';
+import { readFile } from 'node:fs/promises';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { createInterface } from 'node:readline';
 import { randomUUID } from 'node:crypto';
 import type { ProviderRunner } from '../../application/provider.js';
 import { isRecord } from '../../contracts/desktop.js';
+import type { Interaction, InteractionAnswer } from '../../contracts/desktop.js';
 import { record, string, questions, usage, attachmentPrompt } from './protocol.js';
 import { spawnGroup, closeGroup } from './process.js';
 import { snapshotPrompt } from './snapshot.js';
 import { websocket } from './websocket.js';
 const execute = promisify(execFile);
+const lostMessage =
+  'Codex 공유 서버 연결이 끊겨 결과를 확인하지 못했습니다(Codex에서는 계속 진행 중일 수 있음).';
 const stopUnconfirmed =
   'Codex 공유 서버가 중지를 확인하지 않았습니다(Codex에서는 계속 진행 중일 수 있음).';
 const activeWriter =
@@ -102,6 +108,24 @@ async function daemonRunning(executable: string, cwd: string): Promise<boolean> 
     return false;
   }
 }
+// shortcut: daemon.pid is Codex's internal file, not an API; unreadable, only ping detects a restart.
+async function daemonPid(): Promise<unknown> {
+  try {
+    const value: unknown = JSON.parse(
+      await readFile(
+        join(
+          process.env.CODEX_HOME || join(homedir(), '.codex'),
+          'app-server-daemon',
+          'daemon.pid',
+        ),
+        'utf8',
+      ),
+    );
+    return isRecord(value) ? value.pid : null;
+  } catch {
+    return null;
+  }
+}
 export const runCodex: ProviderRunner = async (input) => {
   if (
     input.resumeSessionId !== undefined &&
@@ -124,10 +148,15 @@ export const runCodex: ProviderRunner = async (input) => {
   let sequence = 0;
   let threadId = '';
   let turnId = '';
+  // Set when Codex holds this run's message until another client's turn ends.
+  let clientMessageId = '';
+  let queuedId = '';
   let text = '';
   let terminal = false;
   let acceptingTurn = false;
   let closing = false;
+  let reconnecting = false;
+  let daemon: unknown = null;
   const pending = new Map<
     number,
     {
@@ -136,6 +165,8 @@ export const runCodex: ProviderRunner = async (input) => {
       timer: ReturnType<typeof setTimeout>;
     }
   >();
+  // Requests on screen, by Codex request id, so an answer from another client can withdraw them.
+  const asked = new Map<string | number, AbortController>();
   const messages = new Map<string, string>();
   const fileChanges = new Map<string, string>();
   let finish: (value: 'completed' | 'cancelled') => void = () => undefined;
@@ -163,22 +194,21 @@ export const runCodex: ProviderRunner = async (input) => {
         fail(new Error('Codex returned invalid JSON'));
       }
     };
-    // A refused or closed WebSocket ends the proxy, and with it the run.
+    // Ending the proxy makes its exit handler reconnect.
     const drop = () => void closeGroup(child).catch(() => undefined);
     const socket = shared ? websocket(child.stdin, child.stdout, receive, drop) : null;
     if (!socket) createInterface({ input: child.stdout }).on('line', receive);
     child.stdin.on('error', (error) => (shared ? drop() : fail(error)));
     child.once('error', (error) => {
       for (const item of pending.values()) item.reject(error);
-      fail(error);
+      if (!shared || !acceptingTurn) fail(error);
     });
     child.once('exit', (code) => {
       const error = new Error(`Codex exited before completion (${code ?? 'signal'})`);
       for (const item of pending.values()) item.reject(error);
       if (closing || terminal) return;
-      // The shared server keeps running a turn whose proxy ended, so only a turn never requested
-      // counts as stopped.
-      if (input.signal.aborted && (!shared || !acceptingTurn)) finish('cancelled');
+      if (shared && acceptingTurn) void reconnect().catch(() => fail(new Error(lostMessage)));
+      else if (input.signal.aborted) finish('cancelled');
       else fail(error);
     });
     return {
@@ -193,7 +223,7 @@ export const runCodex: ProviderRunner = async (input) => {
       },
     };
   };
-  const connection = connect();
+  let connection = connect();
   const call = (method: string, params: unknown): Promise<unknown> =>
     new Promise((resolve, reject) => {
       const id = ++sequence;
@@ -211,6 +241,7 @@ export const runCodex: ProviderRunner = async (input) => {
       }
     });
   const initialize = async () => {
+    daemon = shared ? await daemonPid() : null;
     await call('initialize', {
       clientInfo: { name: 'brash', version: '0.0.0' },
       capabilities: { experimentalApi: true },
@@ -259,6 +290,23 @@ export const runCodex: ProviderRunner = async (input) => {
       fail(new Error(error));
     }
   };
+  // Every client sharing the thread gets the same request; the first answer wins, and Codex tells
+  // the others with serverRequest/resolved, which withdraws the request here.
+  const ask = async (
+    requestId: string | number,
+    request: Interaction,
+  ): Promise<InteractionAnswer | null> => {
+    const withdrawn = new AbortController();
+    asked.set(requestId, withdrawn);
+    try {
+      return await input.interact(request, withdrawn.signal);
+    } catch (error) {
+      if (withdrawn.signal.aborted) return null;
+      throw error;
+    } finally {
+      asked.delete(requestId);
+    }
+  };
   const handle = async (value: unknown) => {
     const message = record(value, 'message');
     if (typeof message.method !== 'string') {
@@ -279,16 +327,18 @@ export const runCodex: ProviderRunner = async (input) => {
     if (message.id !== undefined) {
       if (typeof message.id !== 'number' && typeof message.id !== 'string')
         throw new Error('Invalid server request id');
+      // After a reconnect Codex sends a waiting request again; the one on screen still answers it.
+      if (asked.has(message.id)) return;
       const id = randomUUID();
       if (method === 'item/tool/requestUserInput') {
         const parsed = questions(params.questions, 'codex');
-        const answer = await input.interact({
+        const answer = await ask(message.id, {
           id,
           kind: 'question',
           title: 'Codex 질문',
           questions: parsed,
         });
-        if (input.signal.aborted) return;
+        if (!answer || input.signal.aborted) return;
         connection.send({
           id: message.id,
           result: {
@@ -309,12 +359,14 @@ export const runCodex: ProviderRunner = async (input) => {
           const fileDetail =
             typeof params.itemId === 'string' ? fileChanges.get(params.itemId) : undefined;
           if (method === 'item/fileChange/requestApproval' && !fileDetail) {
+            // Another client's turn: the client that saw the changes answers it.
+            if (shared && params.turnId !== turnId) return;
             connection.send({ id: message.id, result: { decision: 'decline' } });
             throw new Error(
               '파일 변경 내용을 확인할 수 없어 요청을 거절했습니다. 대상 파일과 차이를 수신한 뒤 다시 요청해야 합니다.',
             );
           }
-          const answer = await input.interact({
+          const answer = await ask(message.id, {
             id,
             kind: 'approval',
             title: method.includes('commandExecution')
@@ -329,24 +381,27 @@ export const runCodex: ProviderRunner = async (input) => {
                     ? params.reason
                     : '명령 내용을 받지 못했습니다',
           });
+          if (!answer) return;
           allowed = answer.decision === 'allow';
         }
         if (input.signal.aborted) return;
         connection.send({ id: message.id, result: { decision: allowed ? 'accept' : 'decline' } });
       } else if (method === 'item/permissions/requestApproval') {
-        const answer = restricted
-          ? null
-          : await input.interact({
-              id,
-              kind: 'approval',
-              title: 'Codex 권한 추가 요청',
-              detail: [
-                typeof params.reason === 'string' ? params.reason : '',
-                JSON.stringify(params.permissions ?? {}).slice(0, 4000),
-              ]
-                .filter(Boolean)
-                .join('\n'),
-            });
+        let answer: InteractionAnswer | null = null;
+        if (!restricted) {
+          answer = await ask(message.id, {
+            id,
+            kind: 'approval',
+            title: 'Codex 권한 추가 요청',
+            detail: [
+              typeof params.reason === 'string' ? params.reason : '',
+              JSON.stringify(params.permissions ?? {}).slice(0, 4000),
+            ]
+              .filter(Boolean)
+              .join('\n'),
+          });
+          if (!answer) return;
+        }
         if (input.signal.aborted) return;
         connection.send({
           id: message.id,
@@ -370,18 +425,19 @@ export const runCodex: ProviderRunner = async (input) => {
             type: 'tool',
             label: 'Codex MCP 입력 양식은 Brash가 아직 표시하지 못해 거절했습니다',
           });
-        const answer =
-          yesNo && !restricted
-            ? await input.interact({
-                id,
-                kind: 'approval',
-                title: `Codex MCP · ${typeof params.serverName === 'string' ? params.serverName : '서버'}`,
-                detail:
-                  typeof params.message === 'string' && params.message.trim()
-                    ? params.message.slice(0, 4000)
-                    : 'MCP 서버가 확인을 요청했습니다',
-              })
-            : null;
+        let answer: InteractionAnswer | null = null;
+        if (yesNo && !restricted) {
+          answer = await ask(message.id, {
+            id,
+            kind: 'approval',
+            title: `Codex MCP · ${typeof params.serverName === 'string' ? params.serverName : '서버'}`,
+            detail:
+              typeof params.message === 'string' && params.message.trim()
+                ? params.message.slice(0, 4000)
+                : 'MCP 서버가 확인을 요청했습니다',
+          });
+          if (!answer) return;
+        }
         if (input.signal.aborted) return;
         connection.send({
           id: message.id,
@@ -402,9 +458,47 @@ export const runCodex: ProviderRunner = async (input) => {
       }
       return;
     }
+    if (method === 'serverRequest/resolved') {
+      if (
+        params.threadId === threadId &&
+        (typeof params.requestId === 'string' || typeof params.requestId === 'number')
+      )
+        asked.get(params.requestId)?.abort();
+      return;
+    }
+    const nativeItem = isRecord(params.item) ? params.item : null;
+    // Approvals can come from any client's turn, so file changes are kept for every turn.
+    if (
+      nativeItem?.type === 'fileChange' &&
+      typeof nativeItem.id === 'string' &&
+      method.startsWith('item/')
+    ) {
+      const detail = method === 'item/completed' ? null : fileChangeDetail(nativeItem.changes);
+      if (detail) fileChanges.set(nativeItem.id, detail);
+      else fileChanges.delete(nativeItem.id);
+    }
     if (!acceptingTurn) return;
     if (typeof params.threadId === 'string' && threadId && params.threadId !== threadId) return;
-    if (typeof params.turnId === 'string' && turnId && params.turnId !== turnId) return;
+    // A queued message becomes a turn of its own; its user message carries the id Brash gave it.
+    if (
+      !turnId &&
+      clientMessageId &&
+      method === 'item/started' &&
+      nativeItem?.type === 'userMessage' &&
+      nativeItem.clientId === clientMessageId &&
+      typeof params.turnId === 'string'
+    ) {
+      turnId = params.turnId;
+      input.onEvent({ type: 'queued', queued: false });
+      requested();
+    }
+    const nativeTurn =
+      typeof params.turnId === 'string'
+        ? params.turnId
+        : isRecord(params.turn) && typeof params.turn.id === 'string'
+          ? params.turn.id
+          : '';
+    if (nativeTurn && (turnId || clientMessageId) && nativeTurn !== turnId) return;
     if (method === 'item/agentMessage/delta') {
       const id = string(params.itemId, 'itemId');
       messages.set(id, (messages.get(id) ?? '') + string(params.delta, 'delta'));
@@ -443,12 +537,6 @@ export const runCodex: ProviderRunner = async (input) => {
           nativeAt: null,
         });
       }
-      if (item.type === 'fileChange') {
-        const itemId = string(item.id, 'file change item id');
-        const detail = method === 'item/completed' ? null : fileChangeDetail(item.changes);
-        if (detail) fileChanges.set(itemId, detail);
-        else fileChanges.delete(itemId);
-      }
       if (item.type === 'agentMessage' && method === 'item/completed') {
         messages.set(string(item.id, 'item id'), string(item.text, 'assistant text'));
         updateText();
@@ -474,6 +562,94 @@ export const runCodex: ProviderRunner = async (input) => {
         input.onEvent({ type: 'usage', usage: numbers, scope: 'session' });
     } else if (method === 'turn/completed') complete(record(params.turn, 'turn'));
   };
+  // After a reconnect: what this run's turn did while Brash was away, from the thread's record.
+  const catchUp = async () => {
+    const page = record(
+      await call('thread/turns/list', {
+        threadId,
+        limit: 20,
+        sortDirection: 'desc',
+        itemsView: 'full',
+      }),
+      'thread/turns/list',
+    );
+    const mine = (Array.isArray(page.data) ? page.data.filter(isRecord) : []).find((turn) =>
+      turnId
+        ? turn.id === turnId
+        : Array.isArray(turn.items) &&
+          turn.items.some(
+            (item) =>
+              isRecord(item) && item.type === 'userMessage' && item.clientId === clientMessageId,
+          ),
+    );
+    if (!mine) {
+      const queue = turnId ? null : record(await call('thread/queue/list', { threadId }), 'queue');
+      if (
+        !queue ||
+        !Array.isArray(queue.data) ||
+        !queue.data.some(
+          (entry) => isRecord(entry) && entry.clientUserMessageId === clientMessageId,
+        )
+      )
+        fail(new Error(lostMessage));
+      return;
+    }
+    if (!turnId && typeof mine.id === 'string') {
+      turnId = mine.id;
+      input.onEvent({ type: 'queued', queued: false });
+      requested();
+    }
+    if (Array.isArray(mine.items))
+      for (const item of mine.items)
+        if (
+          isRecord(item) &&
+          item.type === 'agentMessage' &&
+          typeof item.id === 'string' &&
+          typeof item.text === 'string'
+        )
+          messages.set(item.id, item.text);
+    updateText();
+    if (mine.status !== 'inProgress') complete(mine);
+  };
+  const reconnect = async () => {
+    if (reconnecting) return;
+    reconnecting = true;
+    input.onEvent({ type: 'tool', label: 'Codex 공유 서버에 다시 연결하는 중' });
+    const deadline = Date.now() + 60000;
+    try {
+      while (!closing && !terminal) {
+        await closeGroup(connection.child);
+        connection = connect();
+        try {
+          await initialize();
+          await call('thread/resume', { threadId, excludeTurns: true });
+          await catchUp();
+          return;
+        } catch {
+          if (Date.now() > deadline) {
+            fail(new Error(lostMessage));
+            return;
+          }
+          await new Promise((resolve) => setTimeout(resolve, 2000));
+        }
+      }
+    } finally {
+      reconnecting = false;
+    }
+  };
+  // When the daemon restarts (an auto-update does), the proxy neither exits nor closes, so silence
+  // or a new daemon pid ends it too.
+  const heartbeat = shared
+    ? setInterval(() => {
+        void daemonPid().then((pid) => {
+          const socket = connection.socket;
+          if (closing || reconnecting || !socket) return;
+          if (socket.idle() > 15000 || pid !== daemon)
+            void closeGroup(connection.child).catch(() => undefined);
+          else socket.ping();
+        });
+      }, 5000)
+    : undefined;
   let stopTimer: ReturnType<typeof setTimeout> | undefined;
   const abort = () => {
     if (shared) {
@@ -482,6 +658,14 @@ export const runCodex: ProviderRunner = async (input) => {
         void call('turn/interrupt', { threadId, turnId }).then(
           () => {
             if (!closing) stopTimer ??= setTimeout(() => fail(new Error(stopUnconfirmed)), 15000);
+          },
+          () => fail(new Error(stopUnconfirmed)),
+        );
+      else if (threadId && queuedId)
+        void call('thread/queue/delete', { threadId, queuedSubmissionId: queuedId }).then(
+          (result) => {
+            if (isRecord(result) && result.deleted === true) finish('cancelled');
+            else fail(new Error(stopUnconfirmed));
           },
           () => fail(new Error(stopUnconfirmed)),
         );
@@ -565,23 +749,44 @@ export const runCodex: ProviderRunner = async (input) => {
         content.push({ type: 'localImage', path: attachment.path });
     if (input.signal.aborted) return { status: 'cancelled', text };
     acceptingTurn = true;
-    const turn = record(
-      await call('turn/start', {
-        threadId,
-        ...(input.model ? { model: input.model } : {}),
-        ...(input.effort ? { effort: input.effort } : {}),
-        input: content,
-        ...(input.readOnly ? { environments: [] } : {}),
-      }),
-      'turn/start',
-    );
-    turnId = string(record(turn.turn, 'turn').id, 'turn id');
-    if (!terminal) requested();
+    // turn/start during another client's turn would merge into it, so the message waits its turn.
+    // shortcut: a turn the terminal starts between resume and turn/start still merges; a check of
+    // thread/status/changed would close that gap if it shows up in use.
+    if (shared && isRecord(thread.status) && thread.status.type === 'active') {
+      clientMessageId = randomUUID();
+      const queued = record(
+        record(
+          await call('thread/queue/add', {
+            threadId,
+            clientUserMessageId: clientMessageId,
+            input: content,
+          }),
+          'thread/queue/add',
+        ).queuedSubmission,
+        'queued submission',
+      );
+      queuedId = string(queued.id, 'queued submission id');
+      if (!turnId) input.onEvent({ type: 'queued', queued: true });
+    } else {
+      const turn = record(
+        await call('turn/start', {
+          threadId,
+          ...(input.model ? { model: input.model } : {}),
+          ...(input.effort ? { effort: input.effort } : {}),
+          input: content,
+          ...(input.readOnly ? { environments: [] } : {}),
+        }),
+        'turn/start',
+      );
+      turnId = string(record(turn.turn, 'turn').id, 'turn id');
+      if (!terminal) requested();
+    }
     if (input.signal.aborted) abort();
     return { status: await completion, text };
   } finally {
     closing = true;
     clearTimeout(timeout);
+    clearInterval(heartbeat);
     if (stopTimer) clearTimeout(stopTimer);
     input.signal.removeEventListener('abort', abort);
     for (const item of pending.values()) {

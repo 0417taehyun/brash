@@ -782,18 +782,23 @@ export class DesktopService {
               nativeAt: event.nativeAt ?? null,
             });
           } else if (event.type === 'session') created = event.id;
-          else {
+          else if (event.type === 'queued') {
+            if (event.queued) r.queued = true;
+            else delete r.queued;
+          } else {
             r.events.push({ at: new Date().toISOString(), label: event.label.slice(0, 800) });
             if (r.events.length > 500) r.events.shift();
           }
           this.broadcast();
         },
-        interact: (request) => {
+        interact: (request, withdrawn) => {
           if (p.controller.signal.aborted)
             return Promise.reject(new Error('실행이 중단되었습니다.'));
           return new Promise((resolve, reject) => {
-            if (p.answer) p.queue.push({ request, resolve, reject });
-            else this.showInteraction(p, { request, resolve, reject });
+            const waiter = { request, resolve, reject };
+            withdrawn?.addEventListener('abort', () => this.withdraw(p, waiter), { once: true });
+            if (p.answer) p.queue.push(waiter);
+            else this.showInteraction(p, waiter);
           });
         },
       });
@@ -808,6 +813,7 @@ export class DesktopService {
       p.answer = null;
       p.queue = [];
       r.interaction = null;
+      delete r.queued;
       r.endedAt = new Date().toISOString();
       // A new conversation becomes the CLI session its first implementation run created, however the
       // run ended, once the record exists: the terminal can resume it and later runs continue it.
@@ -924,6 +930,37 @@ export class DesktopService {
       } catch (error) {
         next.reject(error instanceof Error ? error : new Error('승인 요청을 표시하지 못했습니다.'));
       }
+    this.broadcast();
+  }
+  // Another client sharing the conversation answered first, so the request closes here.
+  private withdraw(p: Pending, waiter: Waiter) {
+    const shown = p.answer === waiter;
+    if (!shown && !p.queue.includes(waiter)) return;
+    p.queue = p.queue.filter((item) => item !== waiter);
+    p.run.answeredElsewhere = true;
+    if (shown) {
+      p.answer = null;
+      p.run.status = 'running';
+      p.run.interaction = null;
+      this.hostEvent(
+        p.run,
+        `${p.run.id}:interaction:${waiter.request.id}`,
+        waiter.request.kind,
+        'cancelled',
+        'Answered in another client',
+        false,
+      );
+      const next = p.queue.shift();
+      if (next)
+        try {
+          this.showInteraction(p, next);
+        } catch (error) {
+          next.reject(
+            error instanceof Error ? error : new Error('승인 요청을 표시하지 못했습니다.'),
+          );
+        }
+    }
+    waiter.reject(new Error('다른 곳에서 답했습니다.'));
     this.broadcast();
   }
   private showInteraction(p: Pending, waiter: Waiter) {
