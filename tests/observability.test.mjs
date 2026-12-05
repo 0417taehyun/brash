@@ -240,7 +240,8 @@ test('enabled memory reaches actual sends and reviews; telemetry records only in
   const prompts = [];
   const f = fixture(
     async (input) => {
-      prompts.push(input.prompt);
+      // Memory travels with Brash's instructions on a send and in the review's own prompt.
+      prompts.push(`${input.instructions ?? ''}\n${input.prompt}`);
       return { status: 'completed', text: 'done' };
     },
     {

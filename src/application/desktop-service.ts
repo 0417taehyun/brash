@@ -546,14 +546,25 @@ export class DesktopService {
       throw error;
     }
     this.broadcast();
+    // Only the user's words go in as their message, so the CLI record shows what they wrote;
+    // Brash's context travels as instructions the CLI does not record as conversation.
     void this.execute(
       s,
       r,
       s.workspacePath,
-      `${a2uiInstructions}\n${memory}\n${handoff}\n${previous}\nUSER: ${text}${uiAction ? `\nA2UI USER ACTION: ${uiAction}\nThis action requests explanation only. Do not modify files or execute tools in response to a diagram choice.` : ''}`,
+      text,
       attachments,
       false,
       selectedSkill,
+      [
+        a2uiInstructions,
+        memory,
+        handoff,
+        previous ? `EARLIER TURNS IN THIS BRASH CONVERSATION (context only):\n${previous}\n` : '',
+        uiAction
+          ? `A2UI USER ACTION: ${uiAction}\nThis action requests explanation only. Do not modify files or execute tools in response to a diagram choice.`
+          : '',
+      ].join('\n'),
     );
   }
   async review(id: string) {
@@ -640,6 +651,7 @@ export class DesktopService {
     attachments: Attachment[],
     snapshot = false,
     selectedSkill?: SelectedSkill,
+    instructions?: string,
   ) {
     const p: Pending = { sessionId: s.id, run: r, controller: new AbortController(), answer: null };
     this.pending.set(r.id, p);
@@ -688,6 +700,7 @@ export class DesktopService {
         executable: this.executable(r.provider),
         cwd,
         prompt,
+        ...(instructions ? { instructions } : {}),
         attachments,
         readOnly,
         explanationOnly,
@@ -751,6 +764,19 @@ export class DesktopService {
       });
       r.status = result.status;
       if (!r.text) r.text = result.text;
+      // A new conversation becomes the CLI session its first completed implementation run created,
+      // so the terminal can resume it and later runs continue it.
+      if (
+        result.status === 'completed' &&
+        !readOnly &&
+        !s.nativeSession &&
+        r.provider === s.provider &&
+        result.sessionId &&
+        /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(result.sessionId)
+      ) {
+        s.nativeSession = { id: result.sessionId };
+        this.dependencies.history.bind(r.provider, result.sessionId);
+      }
     } catch (error) {
       r.status = 'failed';
       r.error = error instanceof Error ? error.message : '실행 실패';

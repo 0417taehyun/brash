@@ -132,8 +132,9 @@ test('only explicit send starts an action; host resolves canonical source and co
   assert.equal(canonical.action.sourceComponentId, 'flow');
   assert.deepEqual(canonical.action.context, { nodeId: 'adapter' });
   assert.ok(Number.isFinite(Date.parse(canonical.action.timestamp)));
-  assert.ok(calls[1].prompt.includes(`A2UI USER ACTION: ${session.messages[1].uiAction}`));
-  assert.doesNotMatch(calls[1].prompt, /FORGED|WRITE FILE NOW/);
+  assert.equal(calls[1].prompt, '연결 계층의 책임을 설명해줘');
+  assert.ok(calls[1].instructions.includes(`A2UI USER ACTION: ${session.messages[1].uiAction}`));
+  assert.doesNotMatch(calls[1].instructions, /FORGED|WRITE FILE NOW/);
 });
 
 test('unknown, cross-session and duplicate action references cannot start a run', async (t) => {
@@ -234,7 +235,8 @@ test('canonical action survives storage and is replayed on a later explicit mess
   restored.send({ sessionId: action.sessionId, text: '이제 다음 질문', attachmentIds: [] });
   await settled(restored);
   assert.equal(calls.length, 1);
-  assert.ok(calls[0].prompt.includes(`A2UI USER ACTION: ${canonical}`));
+  assert.equal(calls[0].prompt, '이제 다음 질문');
+  assert.ok(calls[0].instructions.includes(`A2UI USER ACTION: ${canonical}`));
   assert.equal(calls[0].readOnly, false, 'later plain user request has independent capabilities');
 });
 

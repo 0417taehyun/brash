@@ -15,6 +15,8 @@ export interface HistoryReader {
   evidence?(provider: HistoryProvider, id: string): Promise<HistoryEvidencePage>;
   list(provider: HistoryProvider, cursor: string | null): Promise<HistoryPage>;
   read(provider: HistoryProvider, id: string, cursor: string | null): Promise<HistoryTranscript>;
+  /** Lets `read` find a native session Brash has just bound a conversation to. */
+  bind(provider: HistoryProvider, id: string): void;
   close(): Promise<void>;
 }
 

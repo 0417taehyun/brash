@@ -1,5 +1,10 @@
 import { readClaudeHistoryEvidence } from './claude-history-evidence.js';
-import { claudeRowKind, claudeTypedText, extractHistoryEvidence } from './history-extraction.js';
+import {
+  brashTypedText,
+  claudeRowKind,
+  claudeTypedText,
+  extractHistoryEvidence,
+} from './history-extraction.js';
 import type { HistoryEvidencePage } from '../contracts/history-evidence.js';
 import type { HistoryReader } from '../application/desktop-ports.js';
 import { randomUUID } from 'node:crypto';
@@ -172,7 +177,9 @@ function codexMessage(value: unknown): HistoryMessage[] {
   const kind = text(row.type, 100);
   if (hiddenCodexItems.has(kind)) return [];
   if (kind === 'userMessage')
-    return [{ id, role: 'user', text: content(row.content) || '[텍스트 없는 메시지]' }];
+    return [
+      { id, role: 'user', text: brashTypedText(content(row.content)) || '[텍스트 없는 메시지]' },
+    ];
   if (kind === 'agentMessage') {
     const moderation = isRecord(row.moderation) ? row.moderation : null;
     const display = moderation && isRecord(moderation.display) ? moderation.display : null;
@@ -249,6 +256,9 @@ export function createHistoryReader(
     close: async () => {
       closed = true;
       await sources.close?.();
+    },
+    bind: (provider, id) => {
+      bound.add(`${provider}:${sessionId(id)}`);
     },
     list: async (provider, token) =>
       parseHistoryPage(

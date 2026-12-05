@@ -191,9 +191,9 @@ test('native send supplies the original id and only new user context, with separ
   service.send({ sessionId: id, text: 'NEW_REQUEST', attachmentIds: [] });
   await settled(service);
   assert.equal(calls[2].resumeSessionId, nativeId);
-  assert.match(calls[2].prompt, /NEW_REQUEST/);
-  assert.match(calls[2].prompt, /EXTERNAL_REVIEW/);
-  assert.doesNotMatch(calls[2].prompt, /OLD_NATIVE_REQUEST|OLD_NATIVE_REPLY/);
+  assert.equal(calls[2].prompt, 'NEW_REQUEST', 'the CLI records only what the user wrote');
+  assert.match(calls[2].instructions, /EXTERNAL_REVIEW/);
+  assert.doesNotMatch(calls[2].instructions, /OLD_NATIVE_REQUEST|OLD_NATIVE_REPLY/);
   assert.equal(service.sessions[0].title, 'Original title');
   assert.deepEqual(
     events.filter((event) => event.type === 'run.started').map((event) => event.nativeSessionId),
@@ -436,7 +436,7 @@ test('typed Claude commands run natively and permission modes reach only Claude 
   await settled(service);
   assert.equal(calls[2].provider, 'codex');
   assert.equal(calls[2].selectedSkill, undefined);
-  assert.match(calls[2].prompt, /USER: \/review-fixture now/);
+  assert.equal(calls[2].prompt, '/review-fixture now');
 });
 
 test('Provider handoff prepares editable excerpts without execution and preserves the native source', async (t) => {
@@ -476,8 +476,9 @@ test('Provider handoff prepares editable excerpts without execution and preserve
   await settled(service);
   assert.equal(calls[0].resumeSessionId, undefined);
   assert.equal(calls[0].cwd, '/fixture/project');
-  assert.match(calls[0].prompt, /EDITED_CONTEXT/);
-  assert.match(calls[0].prompt, /never override host approvals/);
+  assert.equal(calls[0].prompt, 'CONTINUE');
+  assert.match(calls[0].instructions, /EDITED_CONTEXT/);
+  assert.match(calls[0].instructions, /never override host approvals/);
   assert.equal(calls[0].readOnly, false);
 });
 

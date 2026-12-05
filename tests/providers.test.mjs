@@ -458,7 +458,13 @@ test('Claude implementation runs follow CLI settings while reviews stay read-onl
     const [implement, bypass, review] = calls;
     assert.deepEqual(implement.options.settingSources, ['user', 'project', 'local']);
     assert.equal(implement.options.permissionMode, 'acceptEdits');
-    assert.deepEqual(implement.options.systemPrompt, { type: 'preset', preset: 'claude_code' });
+    assert.deepEqual(implement.options.systemPrompt, {
+      type: 'preset',
+      preset: 'claude_code',
+      snapshot: false,
+    });
+    assert.equal(implement.options.persistSession, true, 'a new conversation is a CLI session');
+    assert.equal(review.options.persistSession, false);
     for (const key of [
       'tools',
       'disallowedTools',

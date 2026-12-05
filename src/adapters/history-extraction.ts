@@ -113,8 +113,23 @@ function harnessEvents(
     },
   ];
 }
+// Brash used to send its instructions in front of the user's words; this is how they began.
+const brashOpening = 'Brash can display native interactive explanations inline with your text.';
+/**
+ * What the person wrote in a request older Brash wrapped in its instructions: the text after the last
+ * `USER: `, without a trailing A2UI USER ACTION line. Any other shape keeps its text.
+ */
+export function brashTypedText(text: string): string {
+  if (!text.trimStart().startsWith(brashOpening)) return text;
+  const start = text.lastIndexOf('\nUSER: ');
+  if (start < 0) return text;
+  const said = text.slice(start + '\nUSER: '.length);
+  const action = said.lastIndexOf('\nA2UI USER ACTION: ');
+  return action < 0 ? said : said.slice(0, action);
+}
 /** What the person typed: Claude Code wraps slash and `!` commands in tags. Any other shape keeps its text. */
-export function claudeTypedText(text: string): string {
+export function claudeTypedText(wrapped: string): string {
+  const text = brashTypedText(wrapped);
   const bash = onlyTags(text, 'bash-input') ? tagText(text, 'bash-input') : undefined;
   if (bash !== undefined) return `! ${bash}`;
   const name = onlyTags(text, 'command-message|command-name|command-args')
@@ -270,7 +285,7 @@ export function extractHistoryEvidence(
           kind: 'message',
           phase: 'unknown',
           label: 'User message',
-          detail: text.slice(0, 400),
+          detail: brashTypedText(text).slice(0, 400),
         });
         continue;
       }

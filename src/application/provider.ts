@@ -28,7 +28,9 @@ export type ProviderInput = {
   provider: Provider;
   executable: string;
   cwd: string;
+  // What the user wrote (the CLI records it as their message); Brash's own context goes in `instructions`.
   prompt: string;
+  instructions?: string;
   attachments: Attachment[];
   readOnly: boolean;
   explanationOnly?: boolean;
@@ -42,5 +44,10 @@ export type ProviderInput = {
   onEvent: (event: ProviderEvent) => void;
   interact: (request: Interaction) => Promise<InteractionAnswer>;
 };
-export type ProviderResult = { status: 'completed' | 'cancelled'; text: string };
+// sessionId: the native session or thread a new implementation run created, so its conversation can be bound to it.
+export type ProviderResult = {
+  status: 'completed' | 'cancelled';
+  text: string;
+  sessionId?: string;
+};
 export type ProviderRunner = (input: ProviderInput) => Promise<ProviderResult>;

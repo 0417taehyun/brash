@@ -144,6 +144,14 @@ export const runClaude: ProviderRunner = async (input) => {
   const nativeTime = (value: string | undefined) =>
     value && Number.isFinite(Date.parse(value)) ? value : null;
   let confirmedSession = input.resumeSessionId === undefined;
+  let sessionId: string | undefined;
+  // A command's message is the command, so its attachment list joins Brash's context instead.
+  const append = [
+    input.instructions ?? '',
+    input.selectedSkill ? attachmentPrompt('', input.attachments).trim() : '',
+  ]
+    .filter(Boolean)
+    .join('\n\n');
   const permissionMode = restricted
     ? 'default'
     : (input.permissionMode ?? (await claudePermissionDefault(input.cwd)));
@@ -154,7 +162,8 @@ export const runClaude: ProviderRunner = async (input) => {
       ...(input.model ? { model: input.model } : {}),
       ...(effort ? { effort } : {}),
       pathToClaudeCodeExecutable: input.executable,
-      persistSession: input.resumeSessionId !== undefined,
+      // Implementation runs are CLI sessions the terminal can resume; reviews and new explanations are not.
+      persistSession: !restricted || input.resumeSessionId !== undefined,
       ...(input.resumeSessionId ? { resume: input.resumeSessionId, forkSession: false } : {}),
       permissionMode,
       ...(permissionMode === 'bypassPermissions' ? { allowDangerouslySkipPermissions: true } : {}),
@@ -169,6 +178,9 @@ export const runClaude: ProviderRunner = async (input) => {
             tools: input.explanationOnly ? [] : ['Read', 'Glob', 'Grep'],
             maxTurns: 15,
             verbatimPrompts: true,
+            ...(input.instructions
+              ? { systemPrompt: { type: 'custom', prompt: input.instructions, snapshot: false } }
+              : {}),
             extraArgs: { 'safe-mode': null, 'disable-slash-commands': null },
             settings: {
               disableAllHooks: true,
@@ -182,14 +194,14 @@ export const runClaude: ProviderRunner = async (input) => {
           }
         : {
             settingSources: ['user', 'project', 'local'],
-            systemPrompt: input.selectedSkill
-              ? {
-                  type: 'preset',
-                  preset: 'claude_code',
-                  snapshot: false,
-                  append: attachmentPrompt(input.prompt, input.attachments),
-                }
-              : { type: 'preset', preset: 'claude_code' },
+            // Not recorded (snapshot: false): Brash's context changes each turn, and a terminal
+            // resuming this session must get its own prompt, not Brash's.
+            systemPrompt: {
+              type: 'preset',
+              preset: 'claude_code',
+              snapshot: false,
+              ...(append ? { append } : {}),
+            },
           }),
       spawnClaudeCodeProcess: (options) => {
         child = spawnGroup(options.command, options.args, {
@@ -286,8 +298,10 @@ export const runClaude: ProviderRunner = async (input) => {
       });
     }
     for await (const event of stream) {
-      if (event.type === 'system' && event.subtype === 'init')
+      if (event.type === 'system' && event.subtype === 'init') {
+        if (!restricted && !input.resumeSessionId) sessionId = event.session_id;
         input.onEvent({ type: 'tool', label: `Claude Code · 권한 모드 ${event.permissionMode}` });
+      }
       if (
         input.resumeSessionId &&
         ((event.type === 'system' && event.subtype === 'init') || event.type === 'result')
@@ -387,7 +401,7 @@ export const runClaude: ProviderRunner = async (input) => {
     }
     if (input.signal.aborted) return { status: 'cancelled', text };
     if (!receivedResult) throw new Error('Claude connection ended without a terminal result');
-    return { status: 'completed', text };
+    return { status: 'completed', text, ...(sessionId ? { sessionId } : {}) };
   } catch (error) {
     if (input.signal.aborted) return { status: 'cancelled', text };
     throw error;

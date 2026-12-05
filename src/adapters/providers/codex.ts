@@ -444,20 +444,25 @@ export const runCodex: ProviderRunner = async (input) => {
       await call(method, {
         cwd: input.cwd,
         ...(input.model ? { model: input.model } : {}),
+        // Implementation runs make threads the Codex CLI can resume; reviews and new explanations do not.
         ...(input.resumeSessionId
           ? { threadId: input.resumeSessionId }
-          : { ephemeral: true, ...(input.readOnly ? { environments: [] } : {}) }),
+          : restricted
+            ? { ephemeral: true, ...(input.readOnly ? { environments: [] } : {}) }
+            : {}),
         // Omitting sandbox and approvalPolicy lets the user's config.toml decide, as in the CLI.
         ...(restricted
           ? {
               sandbox: 'read-only',
               approvalPolicy: 'never',
               developerInstructions: input.explanationOnly
-                ? 'Explain or compare only, using the supplied conversation and selected diagram action. You have no execution environment. Do not use tools, read or modify files, run commands, access network, or request elevated access.'
+                ? `Explain or compare only, using the supplied conversation and selected diagram action. You have no execution environment. Do not use tools, read or modify files, run commands, access network, or request elevated access.${input.instructions ? `\n\n${input.instructions}` : ''}`
                 : 'Review only. Never modify files, run shell commands, use network, or ask for elevated access. Read the supplied snapshot and report findings.',
               config: { web_search: 'disabled' },
             }
-          : {}),
+          : input.instructions
+            ? { developerInstructions: input.instructions }
+            : {}),
       }),
       method,
     );
@@ -507,7 +512,11 @@ export const runCodex: ProviderRunner = async (input) => {
       });
     if (input.signal.aborted) abort();
     const status = await completion;
-    return { status, text };
+    return {
+      status,
+      text,
+      ...(restricted || input.resumeSessionId ? {} : { sessionId: threadId }),
+    };
   } finally {
     clearTimeout(timeout);
     if (stopTimer) clearTimeout(stopTimer);
