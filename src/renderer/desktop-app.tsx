@@ -2,7 +2,7 @@ import { t, useLocale } from './locale.js';
 // Adapted from Astryx ai-chat template. Copyright Meta Platforms, Inc. and affiliates.
 import { useEffect, useRef, useState } from 'react';
 import { A2uiReply } from './a2ui-reply.js';
-import { CliHistoryTranscript, useCliHistory } from './cli-history.js';
+import { CliHistoryTranscript, useCliHistory, userMarkdown } from './cli-history.js';
 import { ProjectNavigation } from './project-navigation.js';
 import { ArtifactViewer } from './session-viewer.js';
 import { LiveObservation } from './live-observation.js';
@@ -868,7 +868,7 @@ export default function DesktopApp() {
                   <ChatMessage sender="user">
                     <ChatMessageBubble>
                       <VStack gap={3}>
-                        <LongMessage text={message.text} render={(value) => <Copy>{value}</Copy>} />
+                        <LongMessage text={message.text} render={userMarkdown} />
                         {message.attachments.length > 0 && (
                           <HStack gap={2} wrap="wrap">
                             {message.attachments.map((file) => (

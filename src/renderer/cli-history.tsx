@@ -15,6 +15,7 @@ import { ArrowPathIcon } from '@heroicons/react/24/outline';
 import type { DesktopBridge } from '../contracts/desktop.js';
 import type { HistoryMessage, HistoryProvider, HistorySession } from '../contracts/history.js';
 import { LongMessage } from './long-message.js';
+import { markdownPlugins, userMarkdownPlugins } from './markdown-plugins.js';
 
 const names: Record<HistoryProvider, string> = { claude: 'Claude Code', codex: 'Codex' };
 const providers: HistoryProvider[] = ['claude', 'codex'];
@@ -37,7 +38,19 @@ const emptySource = (): HistorySource => ({
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 const keyOf = (session: HistorySession) => `${session.provider}:${session.id}`;
 const markdown = (text: string) => (
-  <Markdown density="compact" headingLevelStart={3} contentWidth="100%">
+  <Markdown density="compact" headingLevelStart={3} contentWidth="100%" plugins={markdownPlugins}>
+    {text}
+  </Markdown>
+);
+/** What a person typed, as Markdown that keeps their line breaks and wraps long words. */
+export const userMarkdown = (text: string) => (
+  <Markdown
+    density="compact"
+    headingLevelStart={3}
+    contentWidth="100%"
+    plugins={userMarkdownPlugins}
+    style={{ overflowWrap: 'anywhere' }}
+  >
     {text}
   </Markdown>
 );
@@ -309,7 +322,7 @@ export function CliHistoryTranscript({
                 <LongMessage
                   text={message.text}
                   isFoldedAlways={message.isCompactSummary === true}
-                  render={markdown}
+                  render={userMarkdown}
                 />
               )}
             </ChatMessageBubble>

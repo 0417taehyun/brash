@@ -13,6 +13,7 @@ import { Icon } from '@astryxdesign/core/Icon';
 import { parseA2uiText } from '../contracts/a2ui.js';
 import type { A2uiComponent, A2uiReference, A2uiSurface } from '../contracts/a2ui.js';
 import type { DesktopBridge, Run } from '../contracts/desktop.js';
+import { markdownPlugins } from './markdown-plugins.js';
 
 type Flow = Extract<A2uiComponent, { component: 'FlowDiagram' }>;
 type Choices = Extract<A2uiComponent, { component: 'ChoiceCards' }>;
@@ -362,6 +363,7 @@ export function A2uiReply({
               headingLevelStart={3}
               contentWidth="100%"
               isStreaming={!final}
+              plugins={markdownPlugins}
             >
               {block.text}
             </Markdown>
