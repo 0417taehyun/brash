@@ -51,6 +51,7 @@ async function fixture(t) {
       archived: false,
     },
     read: null,
+    records: new Set(),
     run: async () => ({ status: 'completed', text: 'fixture output' }),
   };
   const service = new DesktopService('/fixture/storage', () => {}, {
@@ -93,6 +94,7 @@ async function fixture(t) {
         if (controls.read) return controls.read(...args);
         return { session: controls.source, messages: [], nextCursor: null, notices: [] };
       },
+      bind: async (provider, id) => controls.records.has(`${provider}:${id}`),
       close: async () => {},
     },
     store: {
@@ -588,4 +590,49 @@ test('handoff bounded history is explicit and same-project execution guard survi
     gate.resolve();
     await settled(service);
   }
+});
+
+test('a new conversation binds the CLI session its failed or cancelled first run created, once the record exists', async (t) => {
+  const { service, controls, calls } = await fixture(t);
+  const sessionOf = (id) => service.sessions.find((session) => session.id === id);
+  const runOnce = async (folder, record, run) => {
+    const id = await service.create('claude', folder);
+    const created = `00000000-0000-4000-8000-00000000000${calls.length + 2}`;
+    if (record) controls.records.add(`claude:${created}`);
+    controls.run = async (input) => {
+      input.onEvent({ type: 'session', id: created });
+      return run();
+    };
+    service.send({ sessionId: id, text: 'first', attachmentIds: [] });
+    await settled(service);
+    return { id, created };
+  };
+  const failed = await runOnce('/fixture/failed', true, () => {
+    throw new Error('provider failed after the session started');
+  });
+  assert.deepEqual(sessionOf(failed.id).nativeSession, { id: failed.created });
+  assert.equal(
+    sessionOf(failed.id).runs[0].status,
+    'failed',
+    'binding does not turn a failure into success',
+  );
+  const cancelled = await runOnce('/fixture/cancelled', true, () => ({
+    status: 'cancelled',
+    text: '',
+  }));
+  assert.deepEqual(sessionOf(cancelled.id).nativeSession, { id: cancelled.created });
+  assert.equal(sessionOf(cancelled.id).runs[0].status, 'cancelled');
+  // The Provider named a session but its record was never written: nothing to bind.
+  const unsaved = await runOnce('/fixture/unsaved', false, () => {
+    throw new Error('provider failed before saving');
+  });
+  assert.equal(sessionOf(unsaved.id).nativeSession, undefined);
+  controls.run = async () => ({ status: 'completed', text: 'continued' });
+  service.send({ sessionId: failed.id, text: 'again', attachmentIds: [] });
+  await settled(service);
+  assert.equal(
+    calls.at(-1).resumeSessionId,
+    failed.created,
+    'the next send continues that session',
+  );
 });

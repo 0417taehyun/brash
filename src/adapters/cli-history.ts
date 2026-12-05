@@ -481,8 +481,24 @@ export function createHistoryReader(
       closed = true;
       await sources.close?.();
     },
-    bind: (provider, id) => {
-      bound.add(`${provider}:${sessionId(id)}`);
+    bind: async (provider, id) => {
+      const key = `${provider}:${sessionId(id)}`;
+      const found =
+        provider === 'claude'
+          ? Boolean(await sources.claudeInfo(id))
+          : rows(
+              object(
+                await sources.codex('thread/items/list', {
+                  threadId: id,
+                  cursor: null,
+                  limit: 1,
+                  sortDirection: 'desc',
+                }),
+              ).data,
+              1,
+            ).length > 0;
+      if (found) bound.add(key);
+      return found;
     },
     timeline: async (provider, id, projectPath, cursor) => {
       if (closed) throw new Error('기록 읽기가 종료되었습니다.');

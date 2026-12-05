@@ -150,7 +150,6 @@ export const runClaude: ProviderRunner = async (input) => {
   const nativeTime = (value: string | undefined) =>
     value && Number.isFinite(Date.parse(value)) ? value : null;
   let confirmedSession = input.resumeSessionId === undefined;
-  let sessionId: string | undefined;
   // A command's message is the command, so its attachment list joins Brash's context instead.
   const append = [
     input.instructions ?? '',
@@ -317,7 +316,8 @@ export const runClaude: ProviderRunner = async (input) => {
     }
     for await (const event of stream) {
       if (event.type === 'system' && event.subtype === 'init') {
-        if (!restricted && !input.resumeSessionId) sessionId = event.session_id;
+        if (!restricted && !input.resumeSessionId)
+          input.onEvent({ type: 'session', id: event.session_id });
         input.onEvent({ type: 'tool', label: `Claude Code · 권한 모드 ${event.permissionMode}` });
       }
       if (
@@ -420,7 +420,7 @@ export const runClaude: ProviderRunner = async (input) => {
     if (input.signal.aborted) return { status: 'cancelled', text };
     if (interactionError) throw interactionError;
     if (!receivedResult) throw new Error('Claude connection ended without a terminal result');
-    return { status: 'completed', text, ...(sessionId ? { sessionId } : {}) };
+    return { status: 'completed', text };
   } catch (error) {
     if (input.signal.aborted) return { status: 'cancelled', text };
     throw interactionError ?? error;

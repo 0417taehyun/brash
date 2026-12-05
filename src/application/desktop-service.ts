@@ -703,6 +703,7 @@ export class DesktopService {
       (message) => message.runId === r.id && message.uiAction !== undefined,
     );
     const readOnly = r.role === 'review' || explanationOnly;
+    let created: string | undefined;
     // Implementation runs have no time limit, as in the CLI; the user stops them.
     const timeout = readOnly
       ? setTimeout(() => {
@@ -780,7 +781,8 @@ export class DesktopService {
               nativeId: event.nativeId,
               nativeAt: event.nativeAt ?? null,
             });
-          } else {
+          } else if (event.type === 'session') created = event.id;
+          else {
             r.events.push({ at: new Date().toISOString(), label: event.label.slice(0, 800) });
             if (r.events.length > 500) r.events.shift();
           }
@@ -797,19 +799,6 @@ export class DesktopService {
       });
       r.status = result.status;
       if (!r.text) r.text = result.text;
-      // A new conversation becomes the CLI session its first completed implementation run created,
-      // so the terminal can resume it and later runs continue it.
-      if (
-        result.status === 'completed' &&
-        !readOnly &&
-        !s.nativeSession &&
-        r.provider === s.provider &&
-        result.sessionId &&
-        /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(result.sessionId)
-      ) {
-        s.nativeSession = { id: result.sessionId };
-        this.dependencies.history.bind(r.provider, result.sessionId);
-      }
     } catch (error) {
       r.status = 'failed';
       r.error = error instanceof Error ? error.message : '실행 실패';
@@ -820,6 +809,18 @@ export class DesktopService {
       p.queue = [];
       r.interaction = null;
       r.endedAt = new Date().toISOString();
+      // A new conversation becomes the CLI session its first implementation run created, however the
+      // run ended, once the record exists: the terminal can resume it and later runs continue it.
+      if (
+        !readOnly &&
+        created &&
+        r.provider === s.provider &&
+        /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(created) &&
+        !s.nativeSession &&
+        (await this.dependencies.history.bind(r.provider, created).catch(() => false)) &&
+        !s.nativeSession
+      )
+        s.nativeSession = { id: created };
       try {
         await this.refreshArtifacts(s.id);
       } catch (error) {

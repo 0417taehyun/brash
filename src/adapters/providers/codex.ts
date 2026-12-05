@@ -469,6 +469,7 @@ export const runCodex: ProviderRunner = async (input) => {
     threadId = string(record(started.thread, 'thread').id, 'thread id');
     if (input.resumeSessionId && threadId !== input.resumeSessionId)
       throw new Error('Native session identity mismatch');
+    if (!restricted && !input.resumeSessionId) input.onEvent({ type: 'session', id: threadId });
     const content: unknown[] = [
       { type: 'text', text: attachmentPrompt(input.prompt, input.attachments) + reviewContext },
     ];
@@ -511,12 +512,7 @@ export const runCodex: ProviderRunner = async (input) => {
         nativeAt: null,
       });
     if (input.signal.aborted) abort();
-    const status = await completion;
-    return {
-      status,
-      text,
-      ...(restricted || input.resumeSessionId ? {} : { sessionId: threadId }),
-    };
+    return { status: await completion, text };
   } finally {
     clearTimeout(timeout);
     if (stopTimer) clearTimeout(stopTimer);

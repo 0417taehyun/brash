@@ -13,6 +13,9 @@ export type ProviderEvent =
   | { type: 'replaceText'; text: string }
   | { type: 'tool'; label: string }
   | { type: 'usage'; usage: Record<string, number>; scope?: UsageScope }
+  // The native session or thread a new implementation run created, as soon as it is known, so its
+  // conversation can be bound to it however the run ends.
+  | { type: 'session'; id: string }
   | {
       type: 'observation';
       nativeId: string;
@@ -44,10 +47,8 @@ export type ProviderInput = {
   onEvent: (event: ProviderEvent) => void;
   interact: (request: Interaction) => Promise<InteractionAnswer>;
 };
-// sessionId: the native session or thread a new implementation run created, so its conversation can be bound to it.
 export type ProviderResult = {
   status: 'completed' | 'cancelled';
   text: string;
-  sessionId?: string;
 };
 export type ProviderRunner = (input: ProviderInput) => Promise<ProviderResult>;

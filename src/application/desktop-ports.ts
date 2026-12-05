@@ -21,8 +21,11 @@ export interface HistoryReader {
   evidence?(provider: HistoryProvider, id: string): Promise<HistoryEvidencePage>;
   list(provider: HistoryProvider, cursor: string | null): Promise<HistoryPage>;
   read(provider: HistoryProvider, id: string, cursor: string | null): Promise<HistoryTranscript>;
-  /** Lets `read` find a native session Brash has just bound a conversation to. */
-  bind(provider: HistoryProvider, id: string): void;
+  /**
+   * Lets `read` find a native session Brash binds a conversation to, once the record exists (Claude's
+   * session info, Codex's thread items); false when it does not.
+   */
+  bind(provider: HistoryProvider, id: string): Promise<boolean>;
   /** The record's messages in time order; a cursor from an earlier call returns only what was added. */
   timeline(
     provider: HistoryProvider,
