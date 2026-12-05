@@ -9,7 +9,7 @@ import { LocalStore } from '../adapters/local-store.js';
 import { createDesktopWorkspace } from '../adapters/desktop-workspace.js';
 import { discoverProviders } from '../adapters/executables.js';
 import { runProvider } from '../adapters/providers/index.js';
-import { claudePermissionDefault } from '../adapters/providers/claude.js';
+import { claudePermissionDefault, closeClaude } from '../adapters/providers/claude.js';
 import { DesktopService as ApplicationDesktopService } from '../application/desktop-service.js';
 import type { ProviderRunner } from '../application/provider.js';
 import type { DesktopState } from '../contracts/desktop.js';
@@ -43,5 +43,13 @@ export class DesktopService extends ApplicationDesktopService {
       ...(memory ? { memory } : {}),
     });
     this.evidence = createHistoryEvidenceService(history);
+  }
+  // Claude processes kept for background tasks have no run to cancel; they end with the app.
+  override async close() {
+    try {
+      await super.close();
+    } finally {
+      await closeClaude();
+    }
   }
 }

@@ -488,6 +488,91 @@ test('Claude native resume preserves session identity and persistence without a 
     });
 });
 
+test('a Claude turn ends at its own end while a background task runs, and the process takes the next turns', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'brash-claude-background-'));
+  try {
+    const bundle = path.join(dir, 'claude-background.mjs');
+    await build({
+      entryPoints: ['src/adapters/providers/claude.ts'],
+      bundle: true,
+      platform: 'node',
+      format: 'esm',
+      outfile: bundle,
+      plugins: [
+        {
+          name: 'background-claude-sdk',
+          setup(build) {
+            build.onResolve({ filter: /^@anthropic-ai\/claude-agent-sdk$/ }, () => ({
+              path: 'sdk',
+              namespace: 'fixture',
+            }));
+            build.onLoad({ filter: /.*/, namespace: 'fixture' }, () => ({
+              contents: `
+                const turn = (result) => [
+                  {type:'system',subtype:'session_state_changed',state:'running'},
+                  {type:'system',subtype:'init',session_id:'${nativeId}',permissionMode:'default'},
+                  {type:'result',subtype:'success',session_id:'${nativeId}',usage:{},result},
+                  {type:'system',subtype:'session_state_changed',state:'idle'},
+                ];
+                export function query({prompt}) {
+                  globalThis.background.processes++;
+                  return {
+                    async *[Symbol.asyncIterator]() {
+                      await prompt.next();
+                      yield {type:'system',subtype:'background_tasks_changed',tasks:[{task_id:'t1',task_type:'local_bash',description:'wait'}]};
+                      yield* turn('STARTED');
+                      const second = await prompt.next();
+                      globalThis.background.second = second.value.message.content[0].text;
+                      yield* turn('SECOND');
+                      yield {type:'system',subtype:'background_tasks_changed',tasks:[]};
+                      yield* turn('DONE');
+                      globalThis.background.inputClosed = (await prompt.next()).done;
+                    },
+                    close() {},
+                    async interrupt() {},
+                  };
+                }
+              `,
+            }));
+          },
+        },
+      ],
+    });
+    globalThis.background = { processes: 0 };
+    const { runClaude } = await import(pathToFileURL(bundle).href);
+    const followed = [];
+    const followUp = (turn) =>
+      followed.push(
+        turn({
+          signal: new AbortController().signal,
+          onEvent: () => {},
+          interact: input().interact,
+        }),
+      );
+    const claude = { provider: 'claude', resumeSessionId: nativeId, followUp };
+    // The first turn ends at its own end, though the task it started still runs.
+    assert.deepEqual(await runClaude(input('/not-executed', dir, claude)), {
+      status: 'completed',
+      text: 'STARTED',
+    });
+    // The next message joins the same process instead of resuming the session in a second one.
+    assert.deepEqual(await runClaude(input('/not-executed', dir, { ...claude, prompt: 'next' })), {
+      status: 'completed',
+      text: 'SECOND',
+    });
+    assert.equal(globalThis.background.second, 'next');
+    // The task's notice starts a turn Claude takes by itself, in a run of its own.
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(followed.length, 1);
+    assert.deepEqual(await followed[0], { status: 'completed', text: 'DONE' });
+    // With no task left, the input closes and the CLI can exit.
+    assert.equal(globalThis.background.inputClosed, true);
+    assert.equal(globalThis.background.processes, 1);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 async function recordingClaude(dir) {
   const bundle = path.join(dir, 'claude-recording.mjs');
   await build({

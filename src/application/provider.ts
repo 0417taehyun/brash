@@ -49,7 +49,12 @@ export type ProviderInput = {
   onEvent: (event: ProviderEvent) => void;
   // `withdrawn` aborts when another client sharing the conversation answered first.
   interact: (request: Interaction, withdrawn?: AbortSignal) => Promise<InteractionAnswer>;
+  // Claude only: Claude started a turn by itself after this run ended, because a background task
+  // it started finished, as in the terminal. The host opens a run and hands `turn` its sink.
+  followUp?: (turn: (sink: ProviderTurn) => Promise<ProviderResult>) => void;
 };
+/** Where one turn's events, questions and stop request go. */
+export type ProviderTurn = Pick<ProviderInput, 'signal' | 'onEvent' | 'interact'>;
 export type ProviderResult = {
   status: 'completed' | 'cancelled';
   text: string;

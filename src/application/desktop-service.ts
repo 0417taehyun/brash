@@ -1,5 +1,5 @@
 import { isObservation } from '../contracts/desktop.js';
-import type { SelectedSkill } from './provider.js';
+import type { ProviderResult, ProviderTurn, SelectedSkill } from './provider.js';
 import type { ComposerOptions, ModelOption } from '../contracts/composer.js';
 import { parseHandoffBrief, parseHandoffSource } from '../contracts/handoff.js';
 import type { HandoffDraft, HandoffSource } from '../contracts/handoff.js';
@@ -713,6 +713,8 @@ export class DesktopService {
     snapshot = false,
     selectedSkill?: SelectedSkill,
     instructions?: string,
+    // A turn the Provider started by itself in a process it kept: no new process is started.
+    follow?: (turn: ProviderTurn) => Promise<ProviderResult>,
   ) {
     const p: Pending = {
       sessionId: s.id,
@@ -756,22 +758,7 @@ export class DesktopService {
           'requested',
           `/${selectedSkill.name} · native invocation requested`,
         );
-      const result = await this.dependencies.runner({
-        provider: r.provider,
-        ...(selectedSkill ? { selectedSkill } : {}),
-        ...(r.model ? { model: r.model } : {}),
-        ...(r.effort ? { effort: r.effort } : {}),
-        ...(r.permissionMode ? { permissionMode: r.permissionMode } : {}),
-        ...(!snapshot && r.role === 'implement' && r.provider === s.provider && s.nativeSession
-          ? { resumeSessionId: s.nativeSession.id }
-          : {}),
-        executable: this.executable(r.provider),
-        cwd,
-        prompt,
-        ...(instructions ? { instructions } : {}),
-        attachments,
-        readOnly,
-        explanationOnly,
+      const turn: ProviderTurn = {
         signal: p.controller.signal,
         onEvent: (event) => {
           if (event.type === 'text') r.text += event.text;
@@ -824,7 +811,28 @@ export class DesktopService {
             else this.showInteraction(p, waiter);
           });
         },
-      });
+      };
+      const result = await (follow
+        ? follow(turn)
+        : this.dependencies.runner({
+            provider: r.provider,
+            ...(selectedSkill ? { selectedSkill } : {}),
+            ...(r.model ? { model: r.model } : {}),
+            ...(r.effort ? { effort: r.effort } : {}),
+            ...(r.permissionMode ? { permissionMode: r.permissionMode } : {}),
+            ...(!snapshot && r.role === 'implement' && r.provider === s.provider && s.nativeSession
+              ? { resumeSessionId: s.nativeSession.id }
+              : {}),
+            executable: this.executable(r.provider),
+            cwd,
+            prompt,
+            ...(instructions ? { instructions } : {}),
+            attachments,
+            readOnly,
+            explanationOnly,
+            ...turn,
+            ...(readOnly ? {} : { followUp: (next) => this.followUp(s, r.provider, cwd, next) }),
+          }));
       r.status = result.status;
       if (!r.text) r.text = result.text;
     } catch (error) {
@@ -888,6 +896,24 @@ export class DesktopService {
     }
   }
 
+  // Claude answers a finished background task's notice by itself, as the terminal shows it; the
+  // turn gets a run of its own, so the run before it ended when its own turn did.
+  private followUp(
+    s: Session,
+    provider: Provider,
+    cwd: string,
+    turn: (sink: ProviderTurn) => Promise<ProviderResult>,
+  ) {
+    const r = this.newRun(provider, 'implement');
+    r.events.push({
+      at: r.startedAt,
+      label: 'Claude Code · 백그라운드 작업이 끝나 이어서 답합니다',
+    });
+    s.runs.push(r);
+    this.broadcast();
+    // execute hands the turn its sink before its first await, so no event of the turn is lost.
+    void this.execute(s, r, cwd, '', [], false, undefined, undefined, turn);
+  }
   respond(runId: string, answer: InteractionAnswer) {
     const p = this.pending.get(runId);
     if (!p?.answer || p.run.status !== 'waiting' || p.answer.request.id !== answer.requestId)

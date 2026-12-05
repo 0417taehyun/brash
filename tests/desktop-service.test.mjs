@@ -172,6 +172,40 @@ test('question response is scoped to pending request and completion persists onl
     await rm(root, { recursive: true, force: true });
   }
 });
+test('a turn the Provider starts by itself gets a run of its own after the run that started it', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'brash-service-'));
+  let followUp;
+  const service = fakeService(root, async (input) => {
+    followUp = input.followUp;
+    return { status: 'completed', text: 'Started' };
+  });
+  try {
+    const id = await service.create('claude', await project(root));
+    service.send({ sessionId: id, text: 'hello', attachmentIds: [] });
+    await until(() => service.snapshot().sessions[0].runs[0].status === 'completed');
+    let end;
+    followUp((turn) => {
+      turn.onEvent({ type: 'replaceText', text: 'Done' });
+      return new Promise((resolve) => {
+        end = resolve;
+      });
+    });
+    const runs = () => service.snapshot().sessions[0].runs;
+    assert.equal(runs().length, 2);
+    assert.equal(runs()[1].status, 'running');
+    assert.throws(
+      () => service.send({ sessionId: id, text: 'again', attachmentIds: [] }),
+      /실행 중/,
+    );
+    end({ status: 'completed', text: 'Done' });
+    await until(() => runs()[1].status === 'completed');
+    assert.equal(runs()[1].text, 'Done');
+    assert.equal(service.snapshot().sessions[0].messages.length, 1);
+  } finally {
+    await service.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
 test('approval requests that arrive together are shown one after another, never dropped', async () => {
   const root = await mkdtemp(join(tmpdir(), 'brash-service-'));
   const ask = (input, id) => input.interact({ id, kind: 'approval', title: 'Bash', detail: id });
