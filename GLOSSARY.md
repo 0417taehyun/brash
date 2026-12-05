@@ -51,6 +51,8 @@ Relations: Workspace → App Session → Run → Event. A Run links to a Native 
 - CLI History / 기존 CLI 기록: the Native Sessions Claude Code and Codex keep. Reading never changes them; continuing adds a new turn.
 - History Cursor / 기록 페이지 위치: an opaque position for the next page, valid only for its Provider and conversation.
 - Native Resume / 원래 대화 재개: running a new turn on the stored conversation ID. Reading history and preparing to resume call no model.
+- One Timeline / 한 줄 대화: a bound conversation's Brash runs and the record's messages Brash did not write (from a terminal), in time order. Brash's own rows are recognised by its run windows and, for Claude, an `entrypoint` other than `cli`.
+- Open Elsewhere / 다른 곳에서 열린 대화: a live terminal process holds the same Native Session; Brash does not send then, because both writing would split the record into two branches.
 - Historical Evidence / 기존 실행 근거: tool requests, results, IDs, times and HTML references found in CLI history. For Claude it may include precompaction records and branches, which the screen does not label; it never becomes an app Run.
 - Model Selection / 모델 선택 and Reasoning Effort / 추론 수준: a model ID and effort the Provider currently offers, or the CLI default. Effort values differ by model, and a listed model is not proof of access.
 - Skill Invocation / 스킬 실행: asking the Provider to run a skill through its own skill input, picked from the `/` list or typed as `/name`. The picker is shared UI, not text substitution.
