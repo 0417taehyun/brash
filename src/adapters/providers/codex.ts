@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import type { ChildProcessWithoutNullStreams } from 'node:child_process';
 import { promisify } from 'node:util';
 import { createInterface } from 'node:readline';
 import { randomUUID } from 'node:crypto';
@@ -7,7 +8,17 @@ import { isRecord } from '../../contracts/desktop.js';
 import { record, string, questions, usage, attachmentPrompt } from './protocol.js';
 import { spawnGroup, closeGroup } from './process.js';
 import { snapshotPrompt } from './snapshot.js';
+import { websocket } from './websocket.js';
 const execute = promisify(execFile);
+const stopUnconfirmed =
+  'Codex 공유 서버가 중지를 확인하지 않았습니다(Codex에서는 계속 진행 중일 수 있음).';
+const activeWriter =
+  '이 대화가 다른 Codex 화면에서 열려 있습니다. 그 화면을 닫거나 공유 서버를 쓰는 Codex로 여세요.';
+type Connection = {
+  child: ChildProcessWithoutNullStreams;
+  send: (message: unknown) => void;
+  socket: ReturnType<typeof websocket> | null;
+};
 
 function fileChangeDetail(value: unknown): string | null {
   if (!Array.isArray(value) || value.length === 0 || value.length > 50) return null;
@@ -77,6 +88,20 @@ export async function codexArguments(executable: string, cwd: string): Promise<s
   }
   return args;
 }
+// The Codex terminal UI shares threads through its app-server daemon. Brash joins a running one and
+// never starts it: starting resets the daemon's feature settings for every client.
+async function daemonRunning(executable: string, cwd: string): Promise<boolean> {
+  try {
+    const { stdout } = await execute(executable, ['app-server', 'daemon', 'version'], {
+      cwd,
+      timeout: 10000,
+    });
+    const status: unknown = JSON.parse(stdout);
+    return isRecord(status) && status.status === 'running';
+  } catch {
+    return false;
+  }
+}
 export const runCodex: ProviderRunner = async (input) => {
   if (
     input.resumeSessionId !== undefined &&
@@ -88,19 +113,21 @@ export const runCodex: ProviderRunner = async (input) => {
   const restricted = input.readOnly || input.explanationOnly === true;
   const reviewContext =
     input.readOnly && !input.explanationOnly ? await snapshotPrompt(input.cwd) : '';
+  // Implementation runs join the terminal's shared server when it runs, so both write one live thread.
+  const shared = !restricted && (await daemonRunning(input.executable, input.cwd));
   const args = restricted
     ? await codexArguments(input.executable, input.cwd)
-    : ['app-server', '--stdio'];
+    : shared
+      ? ['app-server', 'proxy']
+      : ['app-server', '--stdio'];
   if (input.signal.aborted) return { status: 'cancelled', text: '' };
-  const child = spawnGroup(input.executable, args, { cwd: input.cwd, env: process.env });
-  child.stderr.resume();
-  const lines = createInterface({ input: child.stdout });
   let sequence = 0;
   let threadId = '';
   let turnId = '';
   let text = '';
   let terminal = false;
   let acceptingTurn = false;
+  let closing = false;
   const pending = new Map<
     number,
     {
@@ -118,10 +145,55 @@ export const runCodex: ProviderRunner = async (input) => {
     fail = reject;
   });
   void completion.catch(() => undefined);
-  const send = (message: unknown) => {
-    if (child.stdin.destroyed) throw new Error('Codex connection closed');
-    child.stdin.write(`${JSON.stringify(message)}\n`);
+  const connect = (): Connection => {
+    const child = spawnGroup(input.executable, args, { cwd: input.cwd, env: process.env });
+    child.stderr.resume();
+    const receive = (line: string) => {
+      if (closing) return;
+      if (line.length > 8 * 1024 * 1024) {
+        fail(new Error('Codex response exceeded size limit'));
+        return;
+      }
+      try {
+        const value: unknown = JSON.parse(line);
+        void handle(value).catch((error: unknown) =>
+          fail(error instanceof Error ? error : new Error('Codex protocol error')),
+        );
+      } catch {
+        fail(new Error('Codex returned invalid JSON'));
+      }
+    };
+    // A refused or closed WebSocket ends the proxy, and with it the run.
+    const drop = () => void closeGroup(child).catch(() => undefined);
+    const socket = shared ? websocket(child.stdin, child.stdout, receive, drop) : null;
+    if (!socket) createInterface({ input: child.stdout }).on('line', receive);
+    child.stdin.on('error', (error) => (shared ? drop() : fail(error)));
+    child.once('error', (error) => {
+      for (const item of pending.values()) item.reject(error);
+      fail(error);
+    });
+    child.once('exit', (code) => {
+      const error = new Error(`Codex exited before completion (${code ?? 'signal'})`);
+      for (const item of pending.values()) item.reject(error);
+      if (closing || terminal) return;
+      // The shared server keeps running a turn whose proxy ended, so only a turn never requested
+      // counts as stopped.
+      if (input.signal.aborted && (!shared || !acceptingTurn)) finish('cancelled');
+      else fail(error);
+    });
+    return {
+      child,
+      socket,
+      send: (message) => {
+        if (socket) socket.send(JSON.stringify(message));
+        else {
+          if (child.stdin.destroyed) throw new Error('Codex connection closed');
+          child.stdin.write(`${JSON.stringify(message)}\n`);
+        }
+      },
+    };
   };
+  const connection = connect();
   const call = (method: string, params: unknown): Promise<unknown> =>
     new Promise((resolve, reject) => {
       const id = ++sequence;
@@ -131,16 +203,61 @@ export const runCodex: ProviderRunner = async (input) => {
       }, 20000);
       pending.set(id, { resolve, reject, timer });
       try {
-        send({ id, method, params });
+        connection.send({ id, method, params });
       } catch (error) {
         clearTimeout(timer);
         pending.delete(id);
         reject(error instanceof Error ? error : new Error('Codex send failed'));
       }
     });
+  const initialize = async () => {
+    await call('initialize', {
+      clientInfo: { name: 'brash', version: '0.0.0' },
+      capabilities: { experimentalApi: true },
+    });
+    connection.send({ method: 'initialized' });
+  };
   const updateText = () => {
     text = [...messages.values()].join('\n\n');
     input.onEvent({ type: 'replaceText', text });
+  };
+  const requested = () =>
+    input.onEvent({
+      type: 'observation',
+      nativeId: `turn:${turnId}`,
+      kind: 'run',
+      phase: 'requested',
+      label: 'Native turn accepted',
+      source: 'codex-app-server',
+      nativeAt: null,
+    });
+  const complete = (turn: Record<string, unknown>) => {
+    terminal = true;
+    const nativeId = typeof turn.id === 'string' ? turn.id : turnId;
+    if (nativeId)
+      input.onEvent({
+        type: 'observation',
+        nativeId: `turn:${nativeId}`,
+        kind: 'run',
+        phase:
+          turn.status === 'completed'
+            ? 'completed'
+            : turn.status === 'interrupted'
+              ? 'cancelled'
+              : 'failed',
+        label: 'Native turn result',
+        source: 'codex-app-server',
+        nativeAt: null,
+      });
+    if (turn.status === 'completed') finish(input.signal.aborted ? 'cancelled' : 'completed');
+    else if (turn.status === 'interrupted') finish('cancelled');
+    else {
+      const error =
+        isRecord(turn.error) && typeof turn.error.message === 'string'
+          ? turn.error.message
+          : 'Codex turn failed';
+      fail(new Error(error));
+    }
   };
   const handle = async (value: unknown) => {
     const message = record(value, 'message');
@@ -172,7 +289,7 @@ export const runCodex: ProviderRunner = async (input) => {
           questions: parsed,
         });
         if (input.signal.aborted) return;
-        send({
+        connection.send({
           id: message.id,
           result: {
             answers: Object.fromEntries(
@@ -192,7 +309,7 @@ export const runCodex: ProviderRunner = async (input) => {
           const fileDetail =
             typeof params.itemId === 'string' ? fileChanges.get(params.itemId) : undefined;
           if (method === 'item/fileChange/requestApproval' && !fileDetail) {
-            send({ id: message.id, result: { decision: 'decline' } });
+            connection.send({ id: message.id, result: { decision: 'decline' } });
             throw new Error(
               '파일 변경 내용을 확인할 수 없어 요청을 거절했습니다. 대상 파일과 차이를 수신한 뒤 다시 요청해야 합니다.',
             );
@@ -215,7 +332,7 @@ export const runCodex: ProviderRunner = async (input) => {
           allowed = answer.decision === 'allow';
         }
         if (input.signal.aborted) return;
-        send({ id: message.id, result: { decision: allowed ? 'accept' : 'decline' } });
+        connection.send({ id: message.id, result: { decision: allowed ? 'accept' : 'decline' } });
       } else if (method === 'item/permissions/requestApproval') {
         const answer = restricted
           ? null
@@ -231,7 +348,7 @@ export const runCodex: ProviderRunner = async (input) => {
                 .join('\n'),
             });
         if (input.signal.aborted) return;
-        send({
+        connection.send({
           id: message.id,
           result: {
             permissions:
@@ -266,7 +383,7 @@ export const runCodex: ProviderRunner = async (input) => {
               })
             : null;
         if (input.signal.aborted) return;
-        send({
+        connection.send({
           id: message.id,
           result:
             answer?.decision === 'allow'
@@ -274,7 +391,7 @@ export const runCodex: ProviderRunner = async (input) => {
               : { action: 'decline' },
         });
       } else {
-        send({
+        connection.send({
           id: message.id,
           error: {
             code: -32601,
@@ -305,11 +422,11 @@ export const runCodex: ProviderRunner = async (input) => {
         item.type !== 'reasoning' &&
         item.type !== 'userMessage'
       ) {
-        const nativeTurn = typeof params.turnId === 'string' ? params.turnId : turnId;
+        const parentTurn = typeof params.turnId === 'string' ? params.turnId : turnId;
         input.onEvent({
           type: 'observation',
           nativeId: `item:${item.id}`,
-          ...(nativeTurn ? { parentNativeId: `turn:${nativeTurn}` } : {}),
+          ...(parentTurn ? { parentNativeId: `turn:${parentTurn}` } : {}),
           kind:
             item.type === 'agentMessage' || item.type === 'contextCompaction' ? 'message' : 'tool',
           phase:
@@ -355,65 +472,21 @@ export const runCodex: ProviderRunner = async (input) => {
       ]);
       if (Object.keys(numbers).length)
         input.onEvent({ type: 'usage', usage: numbers, scope: 'session' });
-    } else if (method === 'turn/completed') {
-      const turn = record(params.turn, 'turn');
-      terminal = true;
-      const nativeId = typeof turn.id === 'string' ? turn.id : turnId;
-      if (nativeId)
-        input.onEvent({
-          type: 'observation',
-          nativeId: `turn:${nativeId}`,
-          kind: 'run',
-          phase:
-            turn.status === 'completed'
-              ? 'completed'
-              : turn.status === 'interrupted'
-                ? 'cancelled'
-                : 'failed',
-          label: 'Native turn result',
-          source: 'codex-app-server',
-          nativeAt: null,
-        });
-      if (turn.status === 'completed') finish(input.signal.aborted ? 'cancelled' : 'completed');
-      else if (turn.status === 'interrupted') finish('cancelled');
-      else {
-        const error =
-          isRecord(turn.error) && typeof turn.error.message === 'string'
-            ? turn.error.message
-            : 'Codex turn failed';
-        fail(new Error(error));
-      }
-    }
+    } else if (method === 'turn/completed') complete(record(params.turn, 'turn'));
   };
-  lines.on('line', (line) => {
-    if (line.length > 8 * 1024 * 1024) {
-      fail(new Error('Codex response exceeded size limit'));
-      return;
-    }
-    try {
-      const value: unknown = JSON.parse(line);
-      void handle(value).catch((error: unknown) =>
-        fail(error instanceof Error ? error : new Error('Codex protocol error')),
-      );
-    } catch {
-      fail(new Error('Codex returned invalid JSON'));
-    }
-  });
-  child.stdin.on('error', (error) => fail(error));
-  child.once('error', (error) => {
-    for (const item of pending.values()) item.reject(error);
-    fail(error);
-  });
-  child.once('exit', (code) => {
-    const error = new Error(`Codex exited before completion (${code ?? 'signal'})`);
-    for (const item of pending.values()) item.reject(error);
-    if (!terminal) {
-      if (input.signal.aborted) finish('cancelled');
-      else fail(error);
-    }
-  });
   let stopTimer: ReturnType<typeof setTimeout> | undefined;
   const abort = () => {
+    if (shared) {
+      // Ending the proxy leaves the turn running in the daemon, so only Codex can confirm a stop.
+      if (threadId && turnId)
+        void call('turn/interrupt', { threadId, turnId }).then(
+          () => {
+            if (!closing) stopTimer ??= setTimeout(() => fail(new Error(stopUnconfirmed)), 15000);
+          },
+          () => fail(new Error(stopUnconfirmed)),
+        );
+      return;
+    }
     if (threadId && turnId)
       void call('turn/interrupt', { threadId, turnId }).catch(() => {
         input.onEvent({
@@ -422,7 +495,7 @@ export const runCodex: ProviderRunner = async (input) => {
         });
       });
     stopTimer = setTimeout(() => {
-      void closeGroup(child).then(
+      void closeGroup(connection.child).then(
         () => finish('cancelled'),
         (error: unknown) =>
           fail(error instanceof Error ? error : new Error('Codex termination failed')),
@@ -434,11 +507,7 @@ export const runCodex: ProviderRunner = async (input) => {
     ? setTimeout(() => fail(new Error('Codex run timed out after 10 minutes')), 600000)
     : undefined;
   try {
-    await call('initialize', {
-      clientInfo: { name: 'brash', version: '0.0.0' },
-      capabilities: { experimentalApi: true },
-    });
-    send({ method: 'initialized' });
+    await initialize();
     const method = input.resumeSessionId ? 'thread/resume' : 'thread/start';
     const started = record(
       await call(method, {
@@ -446,10 +515,10 @@ export const runCodex: ProviderRunner = async (input) => {
         ...(input.model ? { model: input.model } : {}),
         // Implementation runs make threads the Codex CLI can resume; reviews and new explanations do not.
         ...(input.resumeSessionId
-          ? { threadId: input.resumeSessionId }
+          ? { threadId: input.resumeSessionId, excludeTurns: true }
           : restricted
             ? { ephemeral: true, ...(input.readOnly ? { environments: [] } : {}) }
-            : {}),
+            : { ephemeral: false }),
         // Omitting sandbox and approvalPolicy lets the user's config.toml decide, as in the CLI.
         ...(restricted
           ? {
@@ -463,10 +532,16 @@ export const runCodex: ProviderRunner = async (input) => {
           : input.instructions
             ? { developerInstructions: input.instructions }
             : {}),
+      }).catch((error: unknown) => {
+        // A Codex screen not using the shared server holds the thread; Codex refuses a second writer.
+        if (error instanceof Error && /active writer/.test(error.message))
+          throw new Error(activeWriter);
+        throw error instanceof Error ? error : new Error('Codex request failed');
       }),
       method,
     );
-    threadId = string(record(started.thread, 'thread').id, 'thread id');
+    const thread = record(started.thread, 'thread');
+    threadId = string(thread.id, 'thread id');
     if (input.resumeSessionId && threadId !== input.resumeSessionId)
       throw new Error('Native session identity mismatch');
     if (!restricted && !input.resumeSessionId) input.onEvent({ type: 'session', id: threadId });
@@ -501,28 +576,19 @@ export const runCodex: ProviderRunner = async (input) => {
       'turn/start',
     );
     turnId = string(record(turn.turn, 'turn').id, 'turn id');
-    if (!terminal)
-      input.onEvent({
-        type: 'observation',
-        nativeId: `turn:${turnId}`,
-        kind: 'run',
-        phase: 'requested',
-        label: 'Native turn accepted',
-        source: 'codex-app-server',
-        nativeAt: null,
-      });
+    if (!terminal) requested();
     if (input.signal.aborted) abort();
     return { status: await completion, text };
   } finally {
+    closing = true;
     clearTimeout(timeout);
     if (stopTimer) clearTimeout(stopTimer);
     input.signal.removeEventListener('abort', abort);
-    lines.close();
     for (const item of pending.values()) {
       clearTimeout(item.timer);
       item.reject(new Error('Codex connection closed'));
     }
     pending.clear();
-    await closeGroup(child);
+    await closeGroup(connection.child);
   }
 };

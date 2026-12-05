@@ -31,6 +31,7 @@ function fakeServer(mode) {
   return `
 const fs=require('node:fs');const readline=require('node:readline');
 if(process.argv[2]==='mcp'){console.log('[]');process.exit(0)}
+if(process.argv[4]==='version'){process.stderr.write('Error: failed to connect\\n');process.exit(1)}
 fs.writeFileSync('argv.json',JSON.stringify(process.argv.slice(2)));
 const send=o=>process.stdout.write(JSON.stringify(o)+'\\n');
 readline.createInterface({input:process.stdin}).on('line',line=>{const m=JSON.parse(line);
@@ -512,4 +513,69 @@ test('Claude implementation runs follow CLI settings while reviews stay read-onl
     else process.env.CLAUDE_CONFIG_DIR = previous;
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test('WebSocket client masks what it sends, answers pings and joins fragments', async (t) => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'brash-websocket-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const bundle = path.join(dir, 'websocket.mjs');
+  await build({
+    entryPoints: ['src/adapters/providers/websocket.ts'],
+    bundle: true,
+    platform: 'node',
+    format: 'esm',
+    outfile: bundle,
+  });
+  const { websocket } = await import(pathToFileURL(bundle).href);
+  const { PassThrough } = await import('node:stream');
+  const toServer = new PassThrough();
+  const fromServer = new PassThrough();
+  const written = [];
+  toServer.on('data', (chunk) => written.push(chunk));
+  const received = [];
+  const closed = [];
+  const socket = websocket(
+    toServer,
+    fromServer,
+    (text) => received.push(text),
+    (e) => closed.push(e),
+  );
+  socket.send('queued before the upgrade');
+  const frame = (first, body) => Buffer.concat([Buffer.from([first, body.length]), body]);
+  fromServer.write('HTTP/1.1 101 Switching Protocols\r\n\r\n');
+  fromServer.write(frame(0x01, Buffer.from('{"a":')));
+  fromServer.write(frame(0x89, Buffer.from('beat')));
+  fromServer.write(frame(0x80, Buffer.from('1}')));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(received, ['{"a":1}']);
+  assert.deepEqual(closed, []);
+  const bytes = Buffer.concat(written);
+  assert.match(bytes.toString('latin1'), /^GET \/ HTTP\/1\.1\r\n[^]*Upgrade: websocket/);
+  // Decode the client's frames: every one is masked.
+  const frames = [];
+  for (let at = bytes.indexOf('\r\n\r\n') + 4; at < bytes.length;) {
+    assert.ok(bytes[at + 1] & 0x80, 'masked');
+    const length = bytes[at + 1] & 0x7f;
+    const mask = bytes.subarray(at + 2, at + 6);
+    const body = Buffer.from(
+      bytes.subarray(at + 6, at + 6 + length).map((b, i) => b ^ mask[i % 4]),
+    );
+    frames.push([bytes[at] & 0x0f, body.toString()]);
+    at += 6 + length;
+  }
+  assert.deepEqual(frames, [
+    [1, 'queued before the upgrade'],
+    [10, 'beat'],
+  ]);
+  const refused = [];
+  const other = new PassThrough();
+  websocket(
+    new PassThrough(),
+    other,
+    () => {},
+    (e) => refused.push(e.message),
+  );
+  other.write('HTTP/1.1 403 Forbidden\r\n\r\n');
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.match(refused.join(), /refused/);
 });
