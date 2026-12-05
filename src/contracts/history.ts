@@ -32,14 +32,19 @@ export type HistoryTimelineMessage = HistoryMessage & {
   /** Claude Code's `entrypoint` (`cli` is a terminal); null when the record has none (Codex). */
   entrypoint: string | null;
 };
-/** Where the renderer's copy of a timeline ends: the read's generation and how many messages it holds. */
-export type HistoryTimelineCursor = { generation: string; count: number };
+/**
+ * Where the renderer's copy of a timeline ends: the read's generation and how many messages it holds.
+ * `earlier` asks for the part of the record before the first message instead of what was added.
+ */
+export type HistoryTimelineCursor = { generation: string; count: number; earlier?: boolean };
 export type HistoryTimeline = {
-  /** Changes when the record had to be read again from its start. */
+  /** Changes when the messages before the cursor changed: the record read again, or an earlier part added. */
   generation: string;
   /** Index of `messages[0]` in the whole timeline: 0 replaces, more appends. */
   start: number;
   messages: HistoryTimelineMessage[];
+  /** The record has a part before `messages[0]` not read yet. */
+  hasEarlier: boolean;
   notices: string[];
   /** A terminal has this conversation open, so Brash does not send to it. */
   openElsewhere: boolean;
@@ -95,7 +100,7 @@ export function parseHistoryTimelineCursor(value: unknown): HistoryTimelineCurso
     value.count < 0
   )
     throw new Error('Invalid timeline cursor');
-  return { generation: value.generation, count: value.count };
+  return { generation: value.generation, count: value.count, earlier: value.earlier === true };
 }
 export function parseHistoryTimeline(value: unknown): HistoryTimeline {
   if (
@@ -105,6 +110,7 @@ export function parseHistoryTimeline(value: unknown): HistoryTimeline {
     !Number.isSafeInteger(value.start) ||
     value.start < 0 ||
     !Array.isArray(value.messages) ||
+    typeof value.hasEarlier !== 'boolean' ||
     !Array.isArray(value.notices) ||
     !value.notices.every(string) ||
     typeof value.openElsewhere !== 'boolean'
@@ -126,6 +132,7 @@ export function parseHistoryTimeline(value: unknown): HistoryTimeline {
     generation: value.generation,
     start: value.start,
     messages,
+    hasEarlier: value.hasEarlier,
     notices: value.notices,
     openElsewhere: value.openElsewhere,
   };

@@ -1,7 +1,7 @@
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { HistorySession } from '../contracts/history.js';
-import { readCanonicalFile, readCanonicalTail } from './workspace.js';
+import { readCanonicalFile, readCanonicalRange } from './workspace.js';
 // Exact registered session only; no home-directory crawl or native resume.
 function recordDirectory(projectPath: string | null, id: string): string {
   if (!projectPath || !/^[a-f0-9-]{36}$/i.test(id))
@@ -24,7 +24,7 @@ export async function readClaudeHistoryEvidence(session: HistorySession): Promis
   }
   return rows;
 }
-/** The session record's bytes from `from` on, and its size: a refresh reads only what was added. */
-export function readClaudeRecord(projectPath: string, id: string, from: number) {
-  return readCanonicalTail(recordDirectory(projectPath, id), `${id}.jsonl`, from, 64 * 1024 * 1024);
+/** Up to `length` bytes of the session record from `from` (from its end when negative): see `readCanonicalRange`. */
+export function readClaudeRecord(projectPath: string, id: string, from: number, length: number) {
+  return readCanonicalRange(recordDirectory(projectPath, id), `${id}.jsonl`, from, length);
 }

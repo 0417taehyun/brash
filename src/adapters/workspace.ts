@@ -51,30 +51,31 @@ export async function readCanonicalFile(root: string, name: string, max = limit)
     await handle.close();
   }
 }
-/** A canonical file's bytes from `from` to its end and its size, so a growing record is read once. */
-export async function readCanonicalTail(
+/**
+ * Up to `length` bytes of a canonical file from byte `from` (counted from its end when negative), where
+ * they start, and the file's size: a long record is read a part at a time.
+ */
+export async function readCanonicalRange(
   root: string,
   name: string,
   from: number,
-  max: number,
-): Promise<{ size: number; bytes: Buffer }> {
+  length: number,
+): Promise<{ size: number; start: number; bytes: Buffer }> {
   const path = resolve(root, name);
   if (!contained(root, path)) throw new Error('Resource outside preview scope.');
   const handle = await open(path, constants.O_RDONLY | noSymlinks);
   try {
     const info = await handle.stat();
     if (!info.isFile()) throw new Error('일반 파일만 읽을 수 있습니다.');
-    if (info.size < from) return { size: info.size, bytes: Buffer.alloc(0) };
-    const length = info.size - from;
-    if (length > max) throw new Error(`기록은 한 번에 ${max / 1024 / 1024} MB까지 읽습니다.`);
-    const bytes = Buffer.alloc(length);
+    const start = from < 0 ? Math.max(0, info.size + from) : Math.min(from, info.size);
+    const bytes = Buffer.alloc(Math.min(length, info.size - start));
     let read = 0;
-    while (read < length) {
-      const { bytesRead } = await handle.read(bytes, read, length - read, from + read);
+    while (read < bytes.length) {
+      const { bytesRead } = await handle.read(bytes, read, bytes.length - read, start + read);
       if (!bytesRead) break;
       read += bytesRead;
     }
-    return { size: from + read, bytes: bytes.subarray(0, read) };
+    return { size: info.size, start, bytes: bytes.subarray(0, read) };
   } finally {
     await handle.close();
   }

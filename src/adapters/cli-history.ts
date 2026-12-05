@@ -28,7 +28,8 @@ type Sources = {
     projectPath: string,
     id: string,
     from: number,
-  ) => Promise<{ size: number; bytes: Buffer }>;
+    length: number,
+  ) => Promise<{ size: number; start: number; bytes: Buffer }>;
   claudeList: (options: { limit: number; offset: number }) => Promise<unknown>;
   claudeInfo: (id: string) => Promise<unknown>;
   claudeMessages: (id: string, options: { limit: number; offset: number }) => Promise<unknown>;
@@ -235,6 +236,10 @@ type Timeline = {
   // The bytes just before `offset`: when they change, the record was rewritten.
   check: Buffer;
   skipped: number;
+  // Where the part not read yet ends: Claude's byte where the first line read starts, Codex's cursor
+  // for the page before the first one read.
+  head: number;
+  older: string | null;
 };
 const emptyTimeline = (): Timeline => ({
   generation: randomUUID(),
@@ -244,7 +249,30 @@ const emptyTimeline = (): Timeline => ({
   offset: 0,
   check: Buffer.alloc(0),
   skipped: 0,
+  head: 0,
+  older: null,
 });
+// A record is read from its end a part at a time; one line longer than a part widens it, up to `widest`.
+const part = 8 * 1024 * 1024;
+const widest = 64 * 1024 * 1024;
+/**
+ * Where the whole lines of `bytes`, read from byte `from` of a record, start and end in the record: a
+ * line cut at the front is dropped unless the read starts the file, and a line still being written at
+ * the back is left. Null when no whole line fits, so the read must widen.
+ */
+export function wholeLines(bytes: Buffer, from: number): { start: number; end: number } | null {
+  const first = from === 0 ? 0 : bytes.indexOf(10) + 1;
+  const last = bytes.lastIndexOf(10) + 1;
+  return last > first ? { start: from + first, end: from + last } : null;
+}
+// Messages from before the first ones read go in front, so the renderer's copy is replaced.
+function prepend(state: Timeline, read: (earlier: Timeline) => void) {
+  const earlier = { ...emptyTimeline(), ids: state.ids };
+  read(earlier);
+  state.messages = [...earlier.messages, ...state.messages];
+  state.skipped += earlier.skipped;
+  state.generation = randomUUID();
+}
 // Every branch of the record, in the order it was written: a terminal and Brash can each have
 // continued the session on its own branch.
 function claudeTimelineRow(state: Timeline, line: string) {
@@ -277,6 +305,18 @@ function codexKey(entry: unknown): string {
   const wrapper = object(entry);
   return `${text(wrapper.turnId, 200)}:${text(object(wrapper.item).id, 200)}`;
 }
+function codexTimelineRow(state: Timeline, entry: unknown) {
+  const key = codexKey(entry);
+  if (state.ids.has(key)) return;
+  state.ids.add(key);
+  const wrapper = object(entry);
+  const time = wrapper.startedAtMs ?? wrapper.completedAtMs;
+  if (typeof time === 'number' && Number.isFinite(new Date(time).getTime()))
+    state.at = new Date(time).toISOString();
+  for (const message of codexMessage(entry))
+    if (message.role !== 'notice')
+      state.messages.push({ ...message, text: clip(message.text), at: state.at, entrypoint: null });
+}
 
 export function createHistoryReader(
   sources: Sources = installedSources(),
@@ -290,37 +330,85 @@ export function createHistoryReader(
   const cursors = new Map<string, Cursor>();
   // Each record's read so far; a refresh reads only what was added.
   const timelines = new Map<string, Promise<Timeline>>();
+  // The whole lines of the record's part that ends at `end` (its end when null).
+  const readClaudePart = async (projectPath: string, id: string, end: number | null) => {
+    const record = sources.claudeRecord;
+    if (!record) throw new Error('Claude 원본 기록을 읽을 수 없습니다.');
+    let { start, bytes } = await record(
+      projectPath,
+      id,
+      end === null ? -part : Math.max(0, end - part),
+      end === null ? part : Math.min(end, part),
+    );
+    let lines = wholeLines(bytes, start);
+    while (!lines && start > 0) {
+      if (bytes.length >= widest)
+        throw new Error(`한 줄이 ${widest / 1024 / 1024} MB를 넘는 기록은 읽지 않습니다.`);
+      const before = await record(
+        projectPath,
+        id,
+        Math.max(0, start - part),
+        Math.min(start, part),
+      );
+      bytes = Buffer.concat([before.bytes, bytes]);
+      start = before.start;
+      lines = wholeLines(bytes, start);
+    }
+    return { start, bytes, lines };
+  };
+  const claudeRows = (state: Timeline, bytes: Buffer, from: number, to: number) => {
+    for (const line of bytes.subarray(from, to).toString('utf8').split('\n'))
+      claudeTimelineRow(state, line);
+  };
   const readClaudeTimeline = async (
     state: Timeline,
     projectPath: string,
     id: string,
   ): Promise<Timeline> => {
     if (!sources.claudeRecord) throw new Error('Claude 원본 기록을 읽을 수 없습니다.');
+    // The first read takes the record's last part; "earlier" reads the part before it.
+    if (!state.offset) {
+      const { start, bytes, lines } = await readClaudePart(projectPath, id, null);
+      if (!lines) return state;
+      claudeRows(state, bytes, lines.start - start, lines.end - start);
+      state.head = lines.start;
+      state.offset = lines.end;
+      state.check = Buffer.from(
+        bytes.subarray(Math.max(0, lines.end - start - 256), lines.end - start),
+      );
+      return state;
+    }
     const from = state.offset - state.check.length;
-    const { size, bytes } = await sources.claudeRecord(projectPath, id, from);
-    // A shorter or rewritten record is read again from its start.
-    if (
-      state.offset &&
-      (size < state.offset || !bytes.subarray(0, state.check.length).equals(state.check))
-    )
+    const { size, bytes } = await sources.claudeRecord(projectPath, id, from, widest);
+    // A shorter or rewritten record is read again from its end.
+    if (size < state.offset || !bytes.subarray(0, state.check.length).equals(state.check))
       return readClaudeTimeline(emptyTimeline(), projectPath, id);
     const added = bytes.subarray(state.check.length);
     // A line still being written is read next time, whole.
     const end = added.lastIndexOf(10);
     if (end < 0) return state;
-    for (const line of added
-      .subarray(0, end + 1)
-      .toString('utf8')
-      .split('\n'))
-      claudeTimelineRow(state, line);
+    claudeRows(state, added, 0, end + 1);
     state.offset += end + 1;
     state.check = Buffer.from(
       bytes.subarray(Math.max(0, state.offset - from - 256), state.offset - from),
     );
     return state;
   };
+  const readClaudeEarlier = async (
+    state: Timeline,
+    projectPath: string,
+    id: string,
+  ): Promise<Timeline> => {
+    const { start, bytes, lines } = await readClaudePart(projectPath, id, state.head);
+    if (!lines) return state;
+    prepend(state, (earlier) => claudeRows(earlier, bytes, lines.start - start, lines.end - start));
+    state.head = lines.start;
+    return state;
+  };
   const readCodexTimeline = async (state: Timeline, id: string): Promise<Timeline> => {
-    // Newest first, until an item already read: the items after it are new.
+    // Newest first, until an item already read: the items after it are new. The first read takes
+    // the newest page only.
+    const first = !state.ids.size;
     const fresh: unknown[] = [];
     let cursor: string | null = null;
     for (let count = 0; count < 100; count++) {
@@ -336,23 +424,27 @@ export function createHistoryReader(
       const known = entries.findIndex((entry) => state.ids.has(codexKey(entry)));
       fresh.push(...(known < 0 ? entries : entries.slice(0, known)));
       cursor = nativeCursor(response.nextCursor);
-      if (known >= 0 || !cursor) break;
+      if (first) state.older = cursor;
+      if (first || known >= 0 || !cursor) break;
     }
-    for (const entry of fresh.reverse()) {
-      state.ids.add(codexKey(entry));
-      const wrapper = object(entry);
-      const time = wrapper.startedAtMs ?? wrapper.completedAtMs;
-      if (typeof time === 'number' && Number.isFinite(new Date(time).getTime()))
-        state.at = new Date(time).toISOString();
-      for (const message of codexMessage(entry))
-        if (message.role !== 'notice')
-          state.messages.push({
-            ...message,
-            text: clip(message.text),
-            at: state.at,
-            entrypoint: null,
-          });
-    }
+    for (const entry of fresh.reverse()) codexTimelineRow(state, entry);
+    return state;
+  };
+  const readCodexEarlier = async (state: Timeline, id: string): Promise<Timeline> => {
+    if (!state.older) return state;
+    const response = object(
+      await sources.codex('thread/items/list', {
+        threadId: id,
+        cursor: state.older,
+        limit: 100,
+        sortDirection: 'desc',
+      }),
+    );
+    const entries = rows(response.data, 100).toReversed();
+    state.older = nativeCursor(response.nextCursor);
+    prepend(state, (earlier) => {
+      for (const entry of entries) codexTimelineRow(earlier, entry);
+    });
     return state;
   };
   const issue = (provider: HistoryProvider, id: string | null, position: Position): string => {
@@ -397,10 +489,15 @@ export function createHistoryReader(
       const key = `${provider}:${sessionId(id)}`;
       // One read at a time per record; a failed read leaves the last good one for the next.
       const before = timelines.get(key) ?? Promise.resolve(emptyTimeline());
+      // "Earlier" applies only to the read the renderer holds; otherwise this is a plain read.
       const after = before.then((state) =>
-        provider === 'claude'
-          ? readClaudeTimeline(state, projectPath, id)
-          : readCodexTimeline(state, id),
+        cursor?.earlier && cursor.generation === state.generation
+          ? provider === 'claude'
+            ? readClaudeEarlier(state, projectPath, id)
+            : readCodexEarlier(state, id)
+          : provider === 'claude'
+            ? readClaudeTimeline(state, projectPath, id)
+            : readCodexTimeline(state, id),
       );
       timelines.delete(key);
       timelines.set(
@@ -420,6 +517,7 @@ export function createHistoryReader(
         generation: state.generation,
         start,
         messages: state.messages.slice(start),
+        hasEarlier: state.head > 0 || state.older !== null,
         notices: state.skipped ? [`읽지 못한 원본 기록 ${state.skipped}행은 건너뛰었습니다.`] : [],
       };
     },

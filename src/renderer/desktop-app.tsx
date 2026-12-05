@@ -478,13 +478,17 @@ export default function DesktopApp() {
   );
   // Brash's runs and the messages written elsewhere (a terminal) in one time order, newest last.
   const [limits, setLimits] = useState<Record<string, number>>({});
+  // Runs from before the first native message read wait with the part of the record not read yet.
+  const readFrom = nativeTimeline.hasEarlier
+    ? Date.parse(nativeTimeline.messages[0]?.at ?? '')
+    : NaN;
   const entries = session
     ? mergeTimeline(
         session.runs,
         session.nativeSession
           ? nativeOnly(nativeTimeline.messages, session.runs, session.provider)
           : [],
-      )
+      ).filter((entry) => Number.isNaN(readFrom) || entry.at >= readFrom)
     : [];
   const limit = (session && limits[session.id]) || 40;
   const shown = entries.slice(-limit);
@@ -847,11 +851,16 @@ export default function DesktopApp() {
               </Collapsible>
             </VStack>
           )}
-          {entries.length > shown.length && (
+          {(entries.length > shown.length || nativeTimeline.hasEarlier) && (
             <Button
               label={t('이전 메시지 더 보기', 'Show earlier messages')}
               variant="secondary"
-              onClick={() => setLimits((previous) => ({ ...previous, [session.id]: limit + 40 }))}
+              clickAction={async () => {
+                setLimits((previous) => ({ ...previous, [session.id]: limit + 40 }));
+                // The record's earlier part is read once the messages already read run out.
+                if (entries.length - shown.length < 40 && nativeTimeline.hasEarlier)
+                  await nativeTimeline.loadEarlier();
+              }}
             />
           )}
           {session.nativeSession && nativeTimeline.status === 'loading' && (

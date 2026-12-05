@@ -14,7 +14,7 @@ await build({
   packages: 'external',
   outfile: join(folder, 'history.mjs'),
 });
-const { createHistoryReader } = await import(join(folder, 'history.mjs'));
+const { createHistoryReader, wholeLines } = await import(join(folder, 'history.mjs'));
 await build({
   entryPoints: ['src/adapters/codex-history.ts'],
   bundle: true,
@@ -432,4 +432,16 @@ test('Claude rows the harness added stay out of the transcript and do not start 
     events.filter((event) => event.startsTurn === true).map((event) => event.label),
     ['Agent "Review" failed', 'Monitor "build" event', 'Reviewer'],
   );
+});
+
+test('a part read from the end of a record keeps only its whole lines', () => {
+  const bytes = Buffer.from('ut line\n{"a":1}\n{"b":2}\n{"c":');
+  // Cut at the front: the partial first line is dropped, and the line still being written is left.
+  assert.deepEqual(wholeLines(bytes, 100), { start: 108, end: 124 });
+  // At the start of the file, the first line is whole.
+  assert.deepEqual(wholeLines(bytes, 0), { start: 0, end: 24 });
+  // One line longer than the part: no whole line, so the read widens.
+  assert.equal(wholeLines(Buffer.from('a very long line with no end'), 100), null);
+  assert.equal(wholeLines(Buffer.from('end of a long line\n'), 100), null);
+  assert.deepEqual(wholeLines(Buffer.from('end of a long line\n'), 0), { start: 0, end: 19 });
 });

@@ -17,6 +17,7 @@ import type {
   HistoryMessage,
   HistoryProvider,
   HistorySession,
+  HistoryTimeline,
   HistoryTimelineCursor,
   HistoryTimelineMessage,
 } from '../contracts/history.js';
@@ -174,23 +175,27 @@ export function HistoryMessageView({
 type NativeTimeline = {
   sessionId: string;
   messages: HistoryTimelineMessage[];
+  hasEarlier: boolean;
   notices: string[];
   openElsewhere: boolean;
   status: 'loading' | 'ready' | 'error';
   error: string;
 };
 /**
- * The bound conversation's native record, read again every 2 seconds while it is open; each read
- * brings only what was added. A failed read keeps the last messages and says why.
+ * The bound conversation's native record from its end, read again every 2 seconds while it is open;
+ * each read brings only what was added, and `loadEarlier` the part before. A failed read keeps the last
+ * messages and says why.
  */
 export function useNativeTimeline(
   bridge: DesktopBridge | undefined,
   sessionId: string | null,
   isBound: boolean,
-): NativeTimeline {
+): NativeTimeline & { loadEarlier: () => Promise<void> } {
+  const earlier = useRef(async () => {});
   const [state, setState] = useState<NativeTimeline>({
     sessionId: '',
     messages: [],
+    hasEarlier: false,
     notices: [],
     openElsewhere: false,
     status: 'loading',
@@ -202,40 +207,56 @@ export function useNativeTimeline(
     let timer: ReturnType<typeof setTimeout> | undefined;
     let messages: HistoryTimelineMessage[] = [];
     let cursor: HistoryTimelineCursor | null = null;
+    const apply = (page: HistoryTimeline) => {
+      // A page that adds to a copy replaced meanwhile is stale.
+      if (!active || (page.start > 0 && page.generation !== cursor?.generation)) return;
+      const changed = page.start === 0 || page.messages.length > 0;
+      messages = [...messages.slice(0, page.start), ...page.messages];
+      cursor = { generation: page.generation, count: messages.length };
+      setState((previous) =>
+        previous.sessionId === sessionId &&
+        previous.status === 'ready' &&
+        !changed &&
+        previous.hasEarlier === page.hasEarlier &&
+        previous.openElsewhere === page.openElsewhere &&
+        previous.notices.join('\n') === page.notices.join('\n')
+          ? previous
+          : {
+              sessionId,
+              messages,
+              hasEarlier: page.hasEarlier,
+              notices: page.notices,
+              openElsewhere: page.openElsewhere,
+              status: 'ready',
+              error: '',
+            },
+      );
+    };
+    const fail = (cause: unknown) => {
+      if (active)
+        setState((previous) => ({
+          ...(previous.sessionId === sessionId
+            ? previous
+            : { sessionId, messages: [], hasEarlier: false, notices: [], openElsewhere: false }),
+          status: 'error',
+          error: errorText(cause),
+        }));
+    };
     const read = async () => {
       try {
-        const page = await bridge.sessionTimeline(sessionId, cursor);
-        if (!active) return;
-        const changed = page.start === 0 || page.messages.length > 0;
-        messages = [...messages.slice(0, page.start), ...page.messages];
-        cursor = { generation: page.generation, count: messages.length };
-        setState((previous) =>
-          previous.sessionId === sessionId &&
-          previous.status === 'ready' &&
-          !changed &&
-          previous.openElsewhere === page.openElsewhere &&
-          previous.notices.join('\n') === page.notices.join('\n')
-            ? previous
-            : {
-                sessionId,
-                messages,
-                notices: page.notices,
-                openElsewhere: page.openElsewhere,
-                status: 'ready',
-                error: '',
-              },
-        );
+        apply(await bridge.sessionTimeline(sessionId, cursor));
       } catch (cause) {
-        if (active)
-          setState((previous) => ({
-            ...(previous.sessionId === sessionId
-              ? previous
-              : { sessionId, messages: [], notices: [], openElsewhere: false }),
-            status: 'error',
-            error: errorText(cause),
-          }));
+        fail(cause);
       } finally {
         if (active) timer = setTimeout(() => void read(), 2000);
+      }
+    };
+    earlier.current = async () => {
+      if (!cursor) return;
+      try {
+        apply(await bridge.sessionTimeline(sessionId, { ...cursor, earlier: true }));
+      } catch (cause) {
+        fail(cause);
       }
     };
     void read();
@@ -244,12 +265,15 @@ export function useNativeTimeline(
       clearTimeout(timer);
     };
   }, [bridge, sessionId, isBound]);
+  const loadEarlier = () => earlier.current();
   return state.sessionId === sessionId
-    ? state
+    ? { ...state, loadEarlier }
     : {
         ...state,
+        loadEarlier,
         sessionId: sessionId ?? '',
         messages: [],
+        hasEarlier: false,
         notices: [],
         openElsewhere: false,
         status: 'loading',
