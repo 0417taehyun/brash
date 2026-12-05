@@ -68,7 +68,7 @@ Relations: Workspace → App Session → Run → Event. A Run links to a Native 
 
 - A2UI Catalog / 화면 카탈로그: the components and events the agent and app agree on. `urn:brash:a2ui:explanation:1` covers flow diagrams and option comparisons, rendered with Astryx.
 - A2UI Surface / 응답 화면: one identifiable structured view inside an agent reply; not a top tab or an HTML document.
-- A2UI Action / 화면 선택 이벤트: a choice the user sent from a surface, linked to its surface and component; not a tool approval.
+- A2UI Action / 화면 선택 이벤트: a diagram item the user sent from a surface for explanation, linked to its surface and component; not a tool approval. A chosen choice card is sent as an ordinary user message instead.
 
 ## Observability
 

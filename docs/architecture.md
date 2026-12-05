@@ -68,7 +68,7 @@ Store failures before execution roll back pending state; a failed approval save 
 
 `DesktopService` owns use cases through session store, workspace, ID and Provider ports; main only composes them. A bounded A2UI parser in contracts validates the same wire input for host and renderer. The explanation catalog is an allowlist, never remote code; the renderer maps it to Astryx and SVG. Complete JSONL messages stream in; incomplete or unsupported ones stay pending or show errors.
 
-Selecting a diagram item sends only run, surface, component and item IDs. The application resolves the event from the newest completed run, builds the A2UI action and saves it before the Provider runs. Follow-up runs are read-only. Older or consumed diagrams stay readable but cannot start another action.
+Selecting a diagram item sends only run, surface, component and item IDs. The application resolves the event from the newest completed run, builds the A2UI action and saves it before the Provider runs. Follow-up runs are read-only. Older or consumed diagrams stay readable but cannot start another action. A choice card is not such an action: pressing one sends its answer at once as an ordinary user message to the Provider, model and effort of the run that asked. The cards lock once one is sent, while a run is active, and on older replies.
 
 ## CLI history
 
