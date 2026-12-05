@@ -8,6 +8,7 @@ import { LocalStore } from '../adapters/local-store.js';
 import { createDesktopWorkspace } from '../adapters/desktop-workspace.js';
 import { discoverProviders } from '../adapters/executables.js';
 import { runProvider } from '../adapters/providers/index.js';
+import { claudePermissionDefault } from '../adapters/providers/claude.js';
 import { DesktopService as ApplicationDesktopService } from '../application/desktop-service.js';
 import type { ProviderRunner } from '../application/provider.js';
 import type { DesktopState } from '../contracts/desktop.js';
@@ -34,6 +35,7 @@ export class DesktopService extends ApplicationDesktopService {
       store,
       workspace: createDesktopWorkspace(storagePath),
       newId: randomUUID,
+      permissionDefault: claudePermissionDefault,
       discoverProviders,
       runner,
       ...(memory ? { memory } : {}),

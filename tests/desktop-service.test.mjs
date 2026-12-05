@@ -57,6 +57,7 @@ test('application use cases run through injected ports and roll back an unpersis
   const events = [];
   const service = new ApplicationDesktopService('/virtual/storage', () => {}, {
     newId: () => `id-${++nextId}`,
+    permissionDefault: async () => 'acceptEdits',
     discoverProviders: async () => [
       { id: 'claude', available: true, executable: '/fake/claude' },
       { id: 'codex', available: true, executable: '/fake/codex' },

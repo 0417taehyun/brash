@@ -6,13 +6,16 @@ import { Text } from '@astryxdesign/core/Text';
 import { Button } from '@astryxdesign/core/Button';
 import { createStaticSource } from '@astryxdesign/core/Typeahead';
 import type { ChatComposerTrigger } from '@astryxdesign/core/Chat';
-import type { ComposerOptions, SkillOption } from '../contracts/composer.js';
+import { permissionModes } from '../contracts/composer.js';
+import type { ComposerOptions, PermissionMode, SkillOption } from '../contracts/composer.js';
 import type { DesktopBridge, Provider } from '../contracts/desktop.js';
 
 export type ComposerSelection = {
   provider: Provider;
   model: string;
   effort: string;
+  // '' follows the user's Claude Code settings.
+  permissionMode: PermissionMode | '';
   skillId?: string;
 };
 type OptionsState =
@@ -20,6 +23,24 @@ type OptionsState =
   | { key: string; status: 'ready'; data: ComposerOptions }
   | { key: string; status: 'error'; error: string };
 const names: Record<Provider, string> = { claude: 'Claude Code', codex: 'Codex' };
+const modeDescriptions = (): Record<PermissionMode, string> => ({
+  default: t(
+    '설정의 허용 규칙을 따르고, 나머지는 승인 창으로 묻습니다',
+    'Follows your allow rules and asks for the rest',
+  ),
+  acceptEdits: t(
+    '파일 편집은 묻지 않고, 명령은 설정대로 묻습니다',
+    'Accepts file edits; asks for commands as your settings say',
+  ),
+  plan: t(
+    '계획만 세우고 파일을 바꾸거나 명령을 실행하지 않습니다',
+    'Plans only; no file changes or commands',
+  ),
+  bypassPermissions: t(
+    '묻지 않고 모든 도구를 실행합니다 (위험)',
+    'Runs every tool without asking (dangerous)',
+  ),
+});
 
 export function useComposerOptions(
   bridge: DesktopBridge | undefined,
@@ -79,6 +100,8 @@ export function ComposerControls({
   const defaultLabel = native
     ? t('기존 설정 유지', 'Keep existing settings')
     : t('CLI 기본값', 'CLI default');
+  const settingsMode = options.status === 'ready' ? options.data.permissionMode : null;
+  const mode = selection.permissionMode || settingsMode;
   return (
     <VStack gap={2} style={{ minWidth: 0 }}>
       <HStack gap={2} wrap="wrap" vAlign="center">
@@ -103,7 +126,13 @@ export function ComposerControls({
             onClick: () => {
               if (native) {
                 if (provider !== selection.provider) onProviderHandoff(provider);
-              } else onChange({ provider, model: '', effort: '' });
+              } else
+                onChange({
+                  provider,
+                  model: '',
+                  effort: '',
+                  permissionMode: selection.permissionMode,
+                });
             },
           }))}
         />
@@ -148,6 +177,31 @@ export function ComposerControls({
             })),
           ]}
         />
+        {selection.provider === 'claude' && (
+          <DropdownMenu
+            placement="above"
+            button={{
+              label: `${t('권한', 'Permissions')} · ${mode ?? t('확인 중', 'Checking')}${selection.permissionMode ? '' : t(' (설정 기본값)', ' (settings default)')}`,
+              variant: 'ghost',
+              size: 'sm',
+              isDisabled: disabled,
+            }}
+            items={[
+              {
+                label: t('설정 기본값', 'Settings default'),
+                description: settingsMode
+                  ? `${t('Claude Code 설정', 'Claude Code settings')}: ${settingsMode}`
+                  : undefined,
+                onClick: () => onChange({ ...selection, permissionMode: '' }),
+              },
+              ...permissionModes.map((permissionMode) => ({
+                label: permissionMode,
+                description: modeDescriptions()[permissionMode],
+                onClick: () => onChange({ ...selection, permissionMode }),
+              })),
+            ]}
+          />
+        )}
         <Button
           label={t('모델·스킬 새로고침', 'Refresh models and skills')}
           variant="ghost"
@@ -156,6 +210,14 @@ export function ComposerControls({
           onClick={refresh}
         />
       </HStack>
+      {selection.provider === 'claude' && mode === 'bypassPermissions' && (
+        <Text type="supporting" role="status">
+          {t(
+            '경고: bypassPermissions는 승인 없이 모든 명령과 파일 변경을 실행합니다. 신뢰하는 프로젝트에서만 쓰세요.',
+            'Warning: bypassPermissions runs every command and file change without asking. Use it only in projects you trust.',
+          )}
+        </Text>
+      )}
       {options.status === 'error' && (
         <Text role="alert" type="supporting">
           {t('앱·CLI 메시지:', 'App/CLI message:')} {options.error}

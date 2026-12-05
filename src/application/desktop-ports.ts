@@ -64,6 +64,8 @@ export type DesktopDependencies = {
   store: SessionStore;
   workspace: DesktopWorkspace;
   newId: () => string;
+  // The Claude permission mode the user's settings start in for a folder.
+  permissionDefault: (cwd: string) => Promise<string>;
   discoverProviders: () => Promise<DesktopState['providers']>;
   runner: ProviderRunner;
 };

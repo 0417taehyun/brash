@@ -36,6 +36,7 @@ function fixture(runner, additions = {}) {
   const journal = [];
   const dependencies = {
     newId: () => `id-${++id}`,
+    permissionDefault: async () => 'acceptEdits',
     runner,
     discoverProviders: async () => [
       { id: 'claude', available: true, executable: '/fixture/claude' },

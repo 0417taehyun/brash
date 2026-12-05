@@ -2,7 +2,8 @@ import { isHandoffProvenance } from './handoff.js';
 import type { HandoffBridge, HandoffProvenance } from './handoff.js';
 import type { HistoryEvidence } from './history-evidence.js';
 import type { MemoryBridge } from './memory.js';
-import type { ComposerOptions } from './composer.js';
+import { isPermissionMode } from './composer.js';
+import type { ComposerOptions, PermissionMode } from './composer.js';
 import type { HistoryPage, HistoryProvider, HistoryTranscript } from './history.js';
 import type { A2uiReference } from './a2ui.js';
 export type Provider = 'claude' | 'codex';
@@ -52,6 +53,7 @@ export type Run = {
   model?: string;
   effort?: string;
   skillId?: string;
+  permissionMode?: PermissionMode;
   status: RunStatus;
   startedAt: string;
   endedAt: string | null;
@@ -110,6 +112,7 @@ export type SendInput = {
   model?: string;
   effort?: string;
   skillId?: string;
+  permissionMode?: PermissionMode;
   sessionId: string;
   text: string;
   attachmentIds: string[];
@@ -155,6 +158,10 @@ export function requireProvider(value: unknown): Provider {
   if (value !== 'claude' && value !== 'codex') throw new Error('Invalid provider');
   return value;
 }
+function requirePermissionMode(value: unknown): PermissionMode {
+  if (!isPermissionMode(value)) throw new Error('Invalid permission mode');
+  return value;
+}
 export function parseSend(value: unknown): SendInput {
   if (!isRecord(value) || !Array.isArray(value.attachmentIds) || value.attachmentIds.length > 12)
     throw new Error('Invalid message');
@@ -176,6 +183,9 @@ export function parseSend(value: unknown): SendInput {
     ...(value.model !== undefined ? { model: requireString(value.model, 'model', 200) } : {}),
     ...(value.effort !== undefined ? { effort: requireString(value.effort, 'effort', 40) } : {}),
     ...(value.skillId !== undefined ? { skillId: requireString(value.skillId, 'skill', 200) } : {}),
+    ...(value.permissionMode !== undefined
+      ? { permissionMode: requirePermissionMode(value.permissionMode) }
+      : {}),
     ...(reference ? { a2ui: reference } : {}),
     ...(value.retryRunId !== undefined
       ? { retryRunId: requireString(value.retryRunId, 'retryRunId', 100) }
@@ -316,6 +326,7 @@ export function isSession(value: unknown): value is Session {
         (r.model === undefined || (string(r.model) && r.model.length <= 200)) &&
         (r.effort === undefined || (string(r.effort) && r.effort.length <= 40)) &&
         (r.skillId === undefined || (string(r.skillId) && r.skillId.length <= 200)) &&
+        (r.permissionMode === undefined || isPermissionMode(r.permissionMode)) &&
         (r.provider === 'claude' || r.provider === 'codex') &&
         (r.role === 'implement' || r.role === 'review') &&
         ['running', 'waiting', 'stopping', 'completed', 'cancelled', 'failed'].includes(

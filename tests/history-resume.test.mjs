@@ -55,6 +55,7 @@ async function fixture(t) {
   };
   const service = new DesktopService('/fixture/storage', () => {}, {
     newId: () => `app-${++sequence}`,
+    permissionDefault: async () => 'acceptEdits',
     discoverProviders: async () =>
       ['claude', 'codex'].map((id) => ({ id, available: true, executable: `/fixture/${id}` })),
     models: {
@@ -380,7 +381,6 @@ test('skill selection resolves in the host and rejects mismatched or unknown sla
       service.send({ sessionId: id, text: '/other review', attachmentIds: [], skillId: 'chosen' }),
     /일치/,
   );
-  assert.throws(() => service.send({ sessionId: id, text: '/unknown', attachmentIds: [] }), /스킬/);
   assert.throws(
     () =>
       service.send({
@@ -404,6 +404,39 @@ test('skill selection resolves in the host and rejects mismatched or unknown sla
   });
   assert.equal(service.sessions[0].runs[0].skillId, 'chosen');
   assert.equal(JSON.stringify(saved).includes('/trusted/SKILL.md'), false);
+});
+
+test('typed Claude commands run natively and permission modes reach only Claude runs', async (t) => {
+  const { service, calls } = await fixture(t);
+  const id = await service.create('claude');
+  assert.equal((await service.composerOptions('claude', id)).permissionMode, 'acceptEdits');
+  assert.equal((await service.composerOptions('codex', id)).permissionMode, null);
+  service.send({
+    sessionId: id,
+    text: '/compact keep the plan',
+    attachmentIds: [],
+    permissionMode: 'plan',
+  });
+  await settled(service);
+  assert.deepEqual(calls[0].selectedSkill, { name: 'compact', arguments: 'keep the plan' });
+  assert.equal(calls[0].permissionMode, 'plan');
+  assert.equal(service.sessions[0].runs[0].permissionMode, 'plan');
+  assert.equal(calls[0].readOnly, false);
+  service.send({ sessionId: id, text: '/Users/me/notes.md 읽어줘', attachmentIds: [] });
+  await settled(service);
+  assert.equal(calls[1].selectedSkill, undefined);
+  assert.equal(calls[1].permissionMode, undefined, 'no choice: the runner reads the settings');
+  const codex = await service.create('codex');
+  assert.throws(
+    () =>
+      service.send({ sessionId: codex, text: 'hello', attachmentIds: [], permissionMode: 'plan' }),
+    /config\.toml/,
+  );
+  service.send({ sessionId: codex, text: '/review-fixture now', attachmentIds: [] });
+  await settled(service);
+  assert.equal(calls[2].provider, 'codex');
+  assert.equal(calls[2].selectedSkill, undefined);
+  assert.match(calls[2].prompt, /USER: \/review-fixture now/);
 });
 
 test('Provider handoff prepares editable excerpts without execution and preserves the native source', async (t) => {

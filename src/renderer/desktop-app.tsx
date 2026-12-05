@@ -467,6 +467,7 @@ export default function DesktopApp() {
     provider: session?.provider ?? state?.providers.find((item) => item.available)?.id ?? 'claude',
     model: '',
     effort: '',
+    permissionMode: '',
   };
   const provider = session?.nativeSession ? session.provider : selection.provider;
   const composerOptions = useComposerOptions(bridge, provider, session?.id ?? null);
@@ -483,7 +484,12 @@ export default function DesktopApp() {
       selection.skillId &&
       (!selectedSkill || /^\/([^\s]+)/.exec(text.trimStart())?.[1] !== selectedSkill.name)
     )
-      setSelection({ provider, model: selection.model, effort: selection.effort });
+      setSelection({
+        provider,
+        model: selection.model,
+        effort: selection.effort,
+        permissionMode: selection.permissionMode,
+      });
   };
   const activeRun = session?.runs.find(pending);
   const selectedFiles = session ? (files[session.id] ?? []) : [];
@@ -545,13 +551,11 @@ export default function DesktopApp() {
       }
     }
     const slashName = /^\/([^\s]+)/.exec(text.trimStart())?.[1];
-    if (slashName && (!selectedSkill || selectedSkill.name !== slashName)) {
-      setError({
-        ko: '사용할 스킬을 / 목록에서 선택해 주세요. 확인되지 않은 명령은 실행하지 않습니다.',
-        en: 'Choose a skill from the / list. Unverified commands cannot run.',
-      });
-      return;
-    }
+    // A typed name runs the listed skill; any other command goes to the CLI as typed.
+    const skill =
+      slashName && selectedSkill?.name === slashName
+        ? selectedSkill
+        : skills.find((item) => item.name === slashName);
     const id = session.id;
     setBusy(true);
     await operate(async () => {
@@ -562,13 +566,21 @@ export default function DesktopApp() {
         provider,
         ...(selection.model ? { model: selection.model } : {}),
         ...(selection.effort ? { effort: selection.effort } : {}),
-        ...(selectedSkill && slashName ? { skillId: selectedSkill.id } : {}),
+        ...(skill ? { skillId: skill.id } : {}),
+        ...(provider === 'claude' && selection.permissionMode
+          ? { permissionMode: selection.permissionMode }
+          : {}),
       });
       setDrafts((previous) => ({ ...previous, [id]: '' }));
       setFiles((previous) => ({ ...previous, [id]: [] }));
       setSelections((previous) => ({
         ...previous,
-        [id]: { provider, model: selection.model, effort: selection.effort },
+        [id]: {
+          provider,
+          model: selection.model,
+          effort: selection.effort,
+          permissionMode: selection.permissionMode,
+        },
       }));
     });
     setBusy(false);

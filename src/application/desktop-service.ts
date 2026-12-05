@@ -179,6 +179,7 @@ export class DesktopService {
       models,
       skills: skillsResult.status === 'fulfilled' ? skillsResult.value.skills : [],
       notices,
+      permissionMode: provider === 'claude' ? await this.dependencies.permissionDefault(cwd) : null,
     };
   }
   historyList(provider: HistoryProvider, cursor: string | null) {
@@ -467,6 +468,10 @@ export class DesktopService {
       if (effort !== undefined && (!option || !option.efforts.includes(effort)))
         throw new Error('선택한 모델이 지원하는 effort를 선택하세요.');
     }
+    if (input.permissionMode !== undefined && (provider !== 'claude' || uiAction))
+      throw new Error(
+        '권한 모드는 Claude Code 요청에서만 고를 수 있습니다. Codex는 config.toml 설정을 따릅니다.',
+      );
     let selectedSkill: SelectedSkill | undefined;
     if (input.skillId !== undefined) {
       if (uiAction) throw new Error('도식 질문과 스킬 실행을 함께 요청할 수 없습니다.');
@@ -480,8 +485,11 @@ export class DesktopService {
         ...selectedSkill,
         arguments: text.slice(selectedSkill.name.length + 1).trimStart(),
       };
-    } else if (!uiAction && text.trimStart().startsWith('/')) {
-      throw new Error('슬래시 목록에서 실행할 스킬을 선택하세요.');
+    } else if (!uiAction && provider === 'claude') {
+      // A typed command runs natively, as in the CLI; Claude Code rejects names it does not know.
+      const typed = /^\/([a-zA-Z0-9_][a-zA-Z0-9_:.-]*)(?:\s+([\s\S]*))?$/.exec(text.trim());
+      if (typed?.[1])
+        selectedSkill = { name: typed[1], ...(typed[2] ? { arguments: typed[2] } : {}) };
     }
     const attachments = (input.retryRunId !== undefined ? [] : input.attachmentIds).map((id) => {
       const a = s.attachments.find((item) => item.id === id);
@@ -492,6 +500,7 @@ export class DesktopService {
     if (input.skillId !== undefined) r.skillId = input.skillId;
     if (model !== undefined) r.model = model;
     if (effort !== undefined) r.effort = effort;
+    if (input.permissionMode !== undefined) r.permissionMode = input.permissionMode;
     if (input.a2ui)
       r.events.push({
         at: new Date().toISOString(),
@@ -653,6 +662,7 @@ export class DesktopService {
         model: r.model ?? null,
         effort: r.effort ?? null,
         skillId: r.skillId ?? null,
+        permissionMode: r.permissionMode ?? null,
         role: r.role,
         targetVersion: r.targetVersion,
         nativeSessionId:
@@ -671,6 +681,7 @@ export class DesktopService {
         ...(selectedSkill ? { selectedSkill } : {}),
         ...(r.model ? { model: r.model } : {}),
         ...(r.effort ? { effort: r.effort } : {}),
+        ...(r.permissionMode ? { permissionMode: r.permissionMode } : {}),
         ...(!snapshot && r.role === 'implement' && r.provider === s.provider && s.nativeSession
           ? { resumeSessionId: s.nativeSession.id }
           : {}),

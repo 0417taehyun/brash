@@ -39,6 +39,8 @@ export type ComposerOptions = {
   models: ModelOption[];
   skills: SkillOption[];
   notices: string[];
+  // Claude: the mode the user's settings start in; null for Codex, whose config.toml decides.
+  permissionMode: string | null;
 };
 export function parseComposerOptions(value: unknown): ComposerOptions {
   if (
@@ -46,7 +48,11 @@ export function parseComposerOptions(value: unknown): ComposerOptions {
     !Array.isArray(value.models) ||
     !Array.isArray(value.skills) ||
     !Array.isArray(value.notices) ||
-    !value.notices.every((item) => typeof item === 'string')
+    !value.notices.every((item) => typeof item === 'string') ||
+    !(
+      value.permissionMode === null ||
+      (typeof value.permissionMode === 'string' && value.permissionMode.length <= 40)
+    )
   )
     throw new Error('Invalid composer options');
   const provider = requireProvider(value.provider);
@@ -85,5 +91,5 @@ export function parseComposerOptions(value: unknown): ComposerOptions {
       provider,
     };
   });
-  return { provider, models, skills, notices: value.notices };
+  return { provider, models, skills, notices: value.notices, permissionMode: value.permissionMode };
 }
