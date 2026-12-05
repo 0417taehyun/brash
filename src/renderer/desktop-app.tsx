@@ -22,6 +22,7 @@ import { productName } from './product.js';
 import { MemoryPanel } from './memory-panel.js';
 import { ComposerControls, skillTrigger, useComposerOptions } from './composer-controls.js';
 import type { ComposerSelection } from './composer-controls.js';
+import { onComposerListKey } from './composer-lists.js';
 import type { HistorySession } from '../contracts/history.js';
 import type { ReactNode } from 'react';
 import '@astryxdesign/core/reset.css';
@@ -748,6 +749,7 @@ export default function DesktopApp() {
             input={
               <ChatComposerInput
                 label={t('메시지 입력', 'Message')}
+                onKeyDown={onComposerListKey}
                 triggers={
                   skills.length
                     ? [

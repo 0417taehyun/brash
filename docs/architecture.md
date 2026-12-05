@@ -88,6 +88,8 @@ Viewer and Observability work on history before any resume. For Claude, the regi
 
 Model and skill catalogs come from the installed CLIs' metadata APIs and start no turn. Send validates model and effort against discovered options and resolves an opaque skill ID in the owning Provider and workspace; runs record what was requested. Claude skills use native slash dispatch under the user's settings, and a typed `/name` that is not in the list is sent to Claude Code as typed, which rejects names it does not know; Codex receives a typed skill input for a listed name and plain text otherwise. The composer offers Claude's permission modes (`default`, `acceptEdits`, `plan`, `bypassPermissions`) per conversation, with a written warning for `bypassPermissions`; Codex has no mode control. A listed skill is not proof of entitlement or compatibility.
 
+Enter sends and Shift+Enter adds a line. On a Markdown list line Shift+Enter continues the list (an item with only its marker ends it, outdenting a nested one first), and Tab and Shift+Tab nest or lift the item under the one above; Tab where nothing can nest moves focus as usual. The text rules are the pure `renderer/composer-list-model.ts`; `composer-lists.ts` applies them through the browser's editing commands, so undo keeps working, and does nothing while an IME is composing.
+
 A user may prepare an editable brief and start a new conversation with the other Provider. The source binding stays intact, and the brief is a bounded excerpt, not a generated summary.
 
 ## Navigation, observations and memory
