@@ -31,6 +31,7 @@ function fakeServer(mode) {
   return `
 const fs=require('node:fs');const readline=require('node:readline');
 if(process.argv[2]==='mcp'){console.log('[]');process.exit(0)}
+fs.writeFileSync('argv.json',JSON.stringify(process.argv.slice(2)));
 const send=o=>process.stdout.write(JSON.stringify(o)+'\\n');
 readline.createInterface({input:process.stdin}).on('line',line=>{const m=JSON.parse(line);
 if(m.method)fs.appendFileSync('methods.txt',m.method+'\\n');
@@ -38,7 +39,7 @@ if(m.method==='initialize')send({id:m.id,result:{}});
 if(m.method==='thread/resume'){fs.writeFileSync('policy.json',JSON.stringify(m.params));send({id:m.id,result:{thread:{id:${mode === 'resume-wrong' ? '"wrong-id"' : 'm.params.threadId'},cwd:m.params.cwd}}})}
 if(m.method==='thread/start'){fs.writeFileSync('policy.json',JSON.stringify(m.params));send({id:m.id,result:{thread:{id:'t'}}})}
 if(m.method==='turn/start'){fs.writeFileSync('turn.json',JSON.stringify(m.params));send({id:m.id,result:{turn:{id:'u'}}});
-${mode === 'invalid' ? "process.stdout.write('not json\\n');" : mode === 'file-details' ? "send({method:'item/started',params:{item:{id:'patch-1',type:'fileChange',status:'inProgress',changes:[{path:'index.html',kind:{type:'update'},diff:'-old title\\n+new title'}]}}});send({id:99,method:'item/fileChange/requestApproval',params:{itemId:'patch-1'}});" : mode === 'file-missing' ? "send({id:99,method:'item/fileChange/requestApproval',params:{itemId:'unknown'}});" : mode === 'approval' ? "send({id:99,method:'item/fileChange/requestApproval',params:{reason:'write request'}});" : mode === 'cancel' ? "send({method:'item/agentMessage/delta',params:{itemId:'a',delta:'waiting'}});" : "send({id:99,method:'item/tool/requestUserInput',params:{questions:[{id:'q1',question:'Choose',options:[{label:'Alpha'},{label:'Beta'}]}]}});"}}
+${mode === 'invalid' ? "process.stdout.write('not json\\n');" : mode === 'file-details' ? "send({method:'item/started',params:{item:{id:'patch-1',type:'fileChange',status:'inProgress',changes:[{path:'index.html',kind:{type:'update'},diff:'-old title\\n+new title'}]}}});send({id:99,method:'item/fileChange/requestApproval',params:{itemId:'patch-1'}});" : mode === 'file-missing' ? "send({id:99,method:'item/fileChange/requestApproval',params:{itemId:'unknown'}});" : mode === 'approval' ? "send({id:99,method:'item/fileChange/requestApproval',params:{reason:'write request'}});" : mode === 'permissions' ? "send({id:99,method:'item/permissions/requestApproval',params:{reason:'needs network',permissions:{network:{enabled:true}}}});" : mode === 'elicitation' ? "send({id:99,method:'mcpServer/elicitation/request',params:{serverName:'docs',threadId:'t',mode:'form',message:'Allow docs search?',requestedSchema:{type:'object',properties:{}}}});" : mode === 'cancel' ? "send({method:'item/agentMessage/delta',params:{itemId:'a',delta:'waiting'}});" : "send({id:99,method:'item/tool/requestUserInput',params:{questions:[{id:'q1',question:'Choose',options:[{label:'Alpha'},{label:'Beta'}]}]}});"}}
 if(m.id===99&&!m.method){fs.writeFileSync('answer.json',JSON.stringify(m.result));send({method:'item/agentMessage/delta',params:{itemId:'a',delta:'done'}});send({method:'item/completed',params:{item:{id:'a',type:'agentMessage',text:'done'}}});send({method:'thread/tokenUsage/updated',params:{tokenUsage:{total:{inputTokens:12,outputTokens:2}}}});send({method:'turn/completed',params:{turn:{status:'completed'}}})}
 if(m.method==='turn/interrupt'){send({id:m.id,result:{}});send({method:'turn/completed',params:{turn:{status:'interrupted'}}})}
 });`;
@@ -75,6 +76,8 @@ test('read-only reviewer denies writes without exposing approval UI and reports 
     assert.equal(policy.sandbox, 'read-only');
     assert.equal(policy.approvalPolicy, 'never');
     assert.deepEqual(policy.environments, []);
+    const argv = JSON.parse(await readFile(path.join(dir, 'argv.json'), 'utf8'));
+    assert.ok(argv.includes('features.hooks=false'));
     const turn = JSON.parse(await readFile(path.join(dir, 'turn.json'), 'utf8'));
     assert.ok(turn.input[0].text.includes('<h1>Review fixture</h1>'));
     assert.deepEqual(result, { status: 'completed', text: 'done' });
@@ -95,6 +98,39 @@ test('native question preserves ids and sends user-selected answers', async () =
       answers: { q1: { answers: ['Beta'] } },
     });
   }));
+test('Codex implementation runs leave sandbox, approvals, MCP and hooks to the user config', async () =>
+  fixture('question', async ({ dir, executable, runCodex }) => {
+    await runCodex(
+      input(executable, dir, {
+        interact: async (request) => ({ requestId: request.id, answers: { q1: ['Alpha'] } }),
+      }),
+    );
+    const policy = JSON.parse(await readFile(path.join(dir, 'policy.json'), 'utf8'));
+    for (const key of ['sandbox', 'approvalPolicy', 'developerInstructions', 'config'])
+      assert.equal(policy[key], undefined, key);
+    assert.deepEqual(JSON.parse(await readFile(path.join(dir, 'argv.json'), 'utf8')), [
+      'app-server',
+      '--stdio',
+    ]);
+  }));
+for (const [mode, expected] of [
+  ['permissions', { permissions: { network: { enabled: true } }, scope: 'turn' }],
+  ['elicitation', { action: 'accept', content: {} }],
+])
+  test(`Codex ${mode} request reaches the host approval`, async () =>
+    fixture(mode, async ({ dir, executable, runCodex }) => {
+      const details = [];
+      await runCodex(
+        input(executable, dir, {
+          interact: async (request) => {
+            details.push(request.detail);
+            return { requestId: request.id, decision: 'allow' };
+          },
+        }),
+      );
+      assert.match(details.join(), /needs network|Allow docs search/);
+      assert.deepEqual(JSON.parse(await readFile(path.join(dir, 'answer.json'), 'utf8')), expected);
+    }));
 test('explanation-only action runs in an empty workspace without reading a snapshot and declines writes', async () =>
   fixture('approval', async ({ dir, executable, runCodex }) => {
     const empty = path.join(dir, 'empty');

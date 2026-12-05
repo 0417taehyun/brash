@@ -84,9 +84,13 @@ export const runCodex: ProviderRunner = async (input) => {
   )
     throw new Error('Invalid native session identity');
   if (input.signal.aborted) return { status: 'cancelled', text: '' };
+  // Reviews and diagram explanations keep Brash's limits; implementation runs follow config.toml.
+  const restricted = input.readOnly || input.explanationOnly === true;
   const reviewContext =
     input.readOnly && !input.explanationOnly ? await snapshotPrompt(input.cwd) : '';
-  const args = await codexArguments(input.executable, input.cwd);
+  const args = restricted
+    ? await codexArguments(input.executable, input.cwd)
+    : ['app-server', '--stdio'];
   if (input.signal.aborted) return { status: 'cancelled', text: '' };
   const child = spawnGroup(input.executable, args, { cwd: input.cwd, env: process.env });
   child.stderr.resume();
@@ -184,7 +188,7 @@ export const runCodex: ProviderRunner = async (input) => {
         method === 'item/fileChange/requestApproval'
       ) {
         let allowed = false;
-        if (!input.readOnly) {
+        if (!restricted) {
           const fileDetail =
             typeof params.itemId === 'string' ? fileChanges.get(params.itemId) : undefined;
           if (method === 'item/fileChange/requestApproval' && !fileDetail) {
@@ -212,6 +216,63 @@ export const runCodex: ProviderRunner = async (input) => {
         }
         if (input.signal.aborted) return;
         send({ id: message.id, result: { decision: allowed ? 'accept' : 'decline' } });
+      } else if (method === 'item/permissions/requestApproval') {
+        const answer = restricted
+          ? null
+          : await input.interact({
+              id,
+              kind: 'approval',
+              title: 'Codex 권한 추가 요청',
+              detail: [
+                typeof params.reason === 'string' ? params.reason : '',
+                JSON.stringify(params.permissions ?? {}).slice(0, 4000),
+              ]
+                .filter(Boolean)
+                .join('\n'),
+            });
+        if (input.signal.aborted) return;
+        send({
+          id: message.id,
+          result: {
+            permissions:
+              answer?.decision === 'allow' && isRecord(params.permissions)
+                ? params.permissions
+                : {},
+            scope: 'turn',
+          },
+        });
+      } else if (method === 'mcpServer/elicitation/request') {
+        // A form with no fields is a yes/no question; forms with fields need UI Brash does not have.
+        const schema = isRecord(params.requestedSchema) ? params.requestedSchema : null;
+        const yesNo =
+          params.mode === 'form' &&
+          isRecord(schema?.properties) &&
+          Object.keys(schema.properties).length === 0;
+        if (!yesNo && !restricted)
+          input.onEvent({
+            type: 'tool',
+            label: 'Codex MCP 입력 양식은 Brash가 아직 표시하지 못해 거절했습니다',
+          });
+        const answer =
+          yesNo && !restricted
+            ? await input.interact({
+                id,
+                kind: 'approval',
+                title: `Codex MCP · ${typeof params.serverName === 'string' ? params.serverName : '서버'}`,
+                detail:
+                  typeof params.message === 'string' && params.message.trim()
+                    ? params.message.slice(0, 4000)
+                    : 'MCP 서버가 확인을 요청했습니다',
+              })
+            : null;
+        if (input.signal.aborted) return;
+        send({
+          id: message.id,
+          result:
+            answer?.decision === 'allow'
+              ? { action: 'accept', content: {} }
+              : { action: 'decline' },
+        });
       } else {
         send({
           id: message.id,
@@ -369,7 +430,9 @@ export const runCodex: ProviderRunner = async (input) => {
     }, 1200);
   };
   input.signal.addEventListener('abort', abort, { once: true });
-  const timeout = setTimeout(() => fail(new Error('Codex run timed out after 10 minutes')), 600000);
+  const timeout = restricted
+    ? setTimeout(() => fail(new Error('Codex run timed out after 10 minutes')), 600000)
+    : undefined;
   try {
     await call('initialize', {
       clientInfo: { name: 'brash', version: '0.0.0' },
@@ -381,17 +444,20 @@ export const runCodex: ProviderRunner = async (input) => {
       await call(method, {
         cwd: input.cwd,
         ...(input.model ? { model: input.model } : {}),
-        sandbox: input.readOnly ? 'read-only' : 'workspace-write',
-        approvalPolicy: input.readOnly ? 'never' : 'untrusted',
         ...(input.resumeSessionId
           ? { threadId: input.resumeSessionId }
           : { ephemeral: true, ...(input.readOnly ? { environments: [] } : {}) }),
-        developerInstructions: input.explanationOnly
-          ? 'Explain or compare only, using the supplied conversation and selected diagram action. You have no execution environment. Do not use tools, read or modify files, run commands, access network, or request elevated access.'
-          : input.readOnly
-            ? 'Review only. Never modify files, run shell commands, use network, or ask for elevated access. Read the supplied snapshot and report findings.'
-            : 'Work only inside the current project. Ask the host before consequential tool execution. Keep HTML demos self-contained. Do not install dependencies or access network unless explicitly requested by the user.',
-        config: { web_search: 'disabled' },
+        // Omitting sandbox and approvalPolicy lets the user's config.toml decide, as in the CLI.
+        ...(restricted
+          ? {
+              sandbox: 'read-only',
+              approvalPolicy: 'never',
+              developerInstructions: input.explanationOnly
+                ? 'Explain or compare only, using the supplied conversation and selected diagram action. You have no execution environment. Do not use tools, read or modify files, run commands, access network, or request elevated access.'
+                : 'Review only. Never modify files, run shell commands, use network, or ask for elevated access. Read the supplied snapshot and report findings.',
+              config: { web_search: 'disabled' },
+            }
+          : {}),
       }),
       method,
     );
