@@ -137,7 +137,7 @@ export type DesktopBridge = MemoryBridge &
       id: string,
       cursor: string | null,
     ): Promise<HistoryTranscript>;
-    /** The bound conversation's native record since `cursor`. */
+    /** The bound conversation's native record since `cursor`, and whether a terminal has it open. */
     sessionTimeline(
       sessionId: string,
       cursor: HistoryTimelineCursor | null,

@@ -3,6 +3,7 @@ import type { MemoryContextReader } from '../application/memory-service.js';
 import { createModelCatalog } from '../adapters/model-catalog.js';
 import { createSkillCatalog } from '../adapters/skills.js';
 import { createHistoryReader } from '../adapters/cli-history.js';
+import { openElsewhere } from '../adapters/open-elsewhere.js';
 import { randomUUID } from 'node:crypto';
 import { LocalStore } from '../adapters/local-store.js';
 import { createDesktopWorkspace } from '../adapters/desktop-workspace.js';
@@ -37,6 +38,7 @@ export class DesktopService extends ApplicationDesktopService {
       newId: randomUUID,
       permissionDefault: claudePermissionDefault,
       discoverProviders,
+      openElsewhere,
       runner,
       ...(memory ? { memory } : {}),
     });

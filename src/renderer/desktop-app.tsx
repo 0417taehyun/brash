@@ -39,6 +39,7 @@ import {
   ChatComposer,
   ChatComposerInput,
   ChatComposerDrawer,
+  ChatSendButton,
 } from '@astryxdesign/core/Chat';
 import { TabList, Tab } from '@astryxdesign/core/TabList';
 import { Heading } from '@astryxdesign/core/Heading';
@@ -560,7 +561,8 @@ export default function DesktopApp() {
     setBusy(false);
   };
   const send = async (text: string) => {
-    if (!bridge || !session || activeRun || busy || !text.trim()) return;
+    if (!bridge || !session || activeRun || busy || nativeTimeline.openElsewhere || !text.trim())
+      return;
     if (selection.model) {
       const model =
         composerOptions.current.status === 'ready'
@@ -707,6 +709,20 @@ export default function DesktopApp() {
             }}
             isStopShown={Boolean(activeRun)}
             isDisabled={busy || activeRun?.status === 'stopping'}
+            // Sending while a terminal holds the conversation would split its record in two.
+            sendButton={nativeTimeline.openElsewhere ? <ChatSendButton isDisabled /> : undefined}
+            {...(nativeTimeline.openElsewhere
+              ? {
+                  status: {
+                    type: 'warning',
+                    message: t(
+                      '이 대화가 터미널에서 열려 있습니다. 두 곳에서 동시에 쓰면 기록이 두 갈래로 갈라져서 여기서는 보내지 않습니다. 터미널을 닫으면 보낼 수 있습니다.',
+                      'This conversation is open in a terminal. Writing from both would split its record in two, so Brash does not send here. Close the terminal to send.',
+                    ),
+                  },
+                }
+              : {})}
+            statusPosition="top"
             placeholder={
               session.nativeSession
                 ? t('이 대화에서 이어서 요청하세요', 'Continue this conversation')

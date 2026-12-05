@@ -165,7 +165,12 @@ function registerIpc() {
     const api = verified(event);
     return api.timeline(selectedSession(api, id).id, parseHistoryTimelineCursor(cursor));
   });
-  ipcMain.handle('brash:send', (event, value: unknown) => verified(event).send(parseSend(value)));
+  ipcMain.handle('brash:send', async (event, value: unknown) => {
+    const api = verified(event);
+    const input = parseSend(value);
+    await api.assertNotOpenElsewhere(input.sessionId);
+    api.send(input);
+  });
   ipcMain.handle('brash:attach', async (event, value: unknown, locale: unknown) => {
     const api = verified(event);
     const id = requireString(value, 'sessionId', 100);

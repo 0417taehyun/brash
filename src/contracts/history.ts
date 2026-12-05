@@ -41,6 +41,8 @@ export type HistoryTimeline = {
   start: number;
   messages: HistoryTimelineMessage[];
   notices: string[];
+  /** A terminal has this conversation open, so Brash does not send to it. */
+  openElsewhere: boolean;
 };
 function record(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -104,7 +106,8 @@ export function parseHistoryTimeline(value: unknown): HistoryTimeline {
     value.start < 0 ||
     !Array.isArray(value.messages) ||
     !Array.isArray(value.notices) ||
-    !value.notices.every(string)
+    !value.notices.every(string) ||
+    typeof value.openElsewhere !== 'boolean'
   )
     throw new Error('Invalid history timeline');
   const raws = value.messages;
@@ -124,6 +127,7 @@ export function parseHistoryTimeline(value: unknown): HistoryTimeline {
     start: value.start,
     messages,
     notices: value.notices,
+    openElsewhere: value.openElsewhere,
   };
 }
 function parseMessages(values: unknown[]): HistoryMessage[] {

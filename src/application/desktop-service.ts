@@ -193,15 +193,28 @@ export class DesktopService {
     return this.dependencies.history.read(provider, id, cursor);
   }
   /** The bound conversation's native record, for one timeline with Brash's runs. */
-  timeline(sessionId: string, cursor: HistoryTimelineCursor | null): Promise<HistoryTimeline> {
+  async timeline(
+    sessionId: string,
+    cursor: HistoryTimelineCursor | null,
+  ): Promise<HistoryTimeline> {
     const s = this.getSession(sessionId);
     if (!s.nativeSession) throw new Error('CLI 대화에 연결되지 않은 대화입니다.');
-    return this.dependencies.history.timeline(
-      s.provider,
-      s.nativeSession.id,
-      s.workspacePath,
-      cursor,
-    );
+    const [page, openElsewhere] = await Promise.all([
+      this.dependencies.history.timeline(s.provider, s.nativeSession.id, s.workspacePath, cursor),
+      this.openElsewhere(s),
+    ]);
+    return { ...page, openElsewhere };
+  }
+  private async openElsewhere(s: Session): Promise<boolean> {
+    if (!s.nativeSession) return false;
+    return (await this.dependencies.openElsewhere?.(s.provider, s.nativeSession.id)) ?? false;
+  }
+  /** Checked right before each send too, so a screen that has not refreshed cannot fork the record. */
+  async assertNotOpenElsewhere(sessionId: string) {
+    if (await this.openElsewhere(this.getSession(sessionId)))
+      throw new Error(
+        '이 대화가 터미널에서 열려 있습니다. 두 곳에서 동시에 쓰면 기록이 두 갈래로 갈라져서 여기서는 보내지 않습니다. 터미널을 닫으면 보낼 수 있습니다.',
+      );
   }
   async prepareHandoff(input: HandoffSource, targetProvider: Provider): Promise<HandoffDraft> {
     const source = parseHandoffSource(input);

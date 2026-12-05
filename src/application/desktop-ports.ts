@@ -29,7 +29,7 @@ export interface HistoryReader {
     id: string,
     projectPath: string,
     cursor: HistoryTimelineCursor | null,
-  ): Promise<HistoryTimeline>;
+  ): Promise<Omit<HistoryTimeline, 'openElsewhere'>>;
   close(): Promise<void>;
 }
 
@@ -82,5 +82,7 @@ export type DesktopDependencies = {
   // The Claude permission mode the user's settings start in for a folder.
   permissionDefault: (cwd: string) => Promise<string>;
   discoverProviders: () => Promise<DesktopState['providers']>;
+  // Whether a terminal has this native conversation open; omitted means it is never known to be.
+  openElsewhere?: (provider: Provider, id: string) => Promise<boolean>;
   runner: ProviderRunner;
 };

@@ -69,3 +69,22 @@ test('the timeline hides the rows Brash wrote and keeps terminal rows in time or
     ['before', 'r1', 'terminal-during-brash', 'review', 'during-review', 'r2'],
   );
 });
+
+test('a conversation is open elsewhere only when a live terminal process holds it', async (t) => {
+  const { isOpenElsewhere } = await load(t, 'src/adapters/open-elsewhere.ts');
+  const id = '00000000-0000-4000-8000-000000000001';
+  const alive = (pid) => pid === 10;
+  const claude = (entry) => isOpenElsewhere({ provider: 'claude', sessions: [entry] }, id, alive);
+  assert.equal(claude({ pid: 10, sessionId: id, entrypoint: 'cli' }), true);
+  assert.equal(claude({ pid: 11, sessionId: id, entrypoint: 'cli' }), false, 'process ended');
+  assert.equal(claude({ pid: 10, sessionId: id, entrypoint: 'sdk-cli' }), false, 'an SDK run');
+  assert.equal(claude({ pid: 10, sessionId: 'other', entrypoint: 'cli' }), false);
+  assert.equal(claude(null), false);
+  const codex = (loadedThreads, pid) =>
+    isOpenElsewhere({ provider: 'codex', loadedThreads, daemon: { pid } }, id, alive);
+  assert.equal(codex([id], 10), true);
+  assert.equal(codex([{ threadId: id }], 10), true);
+  assert.equal(codex([id], 11), false, 'daemon not running');
+  assert.equal(codex(['other'], 10), false);
+  assert.equal(codex({}, 10), false, 'unknown shape');
+});

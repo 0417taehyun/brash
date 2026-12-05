@@ -175,6 +175,7 @@ type NativeTimeline = {
   sessionId: string;
   messages: HistoryTimelineMessage[];
   notices: string[];
+  openElsewhere: boolean;
   status: 'loading' | 'ready' | 'error';
   error: string;
 };
@@ -191,6 +192,7 @@ export function useNativeTimeline(
     sessionId: '',
     messages: [],
     notices: [],
+    openElsewhere: false,
     status: 'loading',
     error: '',
   });
@@ -211,12 +213,14 @@ export function useNativeTimeline(
           previous.sessionId === sessionId &&
           previous.status === 'ready' &&
           !changed &&
+          previous.openElsewhere === page.openElsewhere &&
           previous.notices.join('\n') === page.notices.join('\n')
             ? previous
             : {
                 sessionId,
                 messages,
                 notices: page.notices,
+                openElsewhere: page.openElsewhere,
                 status: 'ready',
                 error: '',
               },
@@ -226,7 +230,7 @@ export function useNativeTimeline(
           setState((previous) => ({
             ...(previous.sessionId === sessionId
               ? previous
-              : { sessionId, messages: [], notices: [] }),
+              : { sessionId, messages: [], notices: [], openElsewhere: false }),
             status: 'error',
             error: errorText(cause),
           }));
@@ -247,6 +251,7 @@ export function useNativeTimeline(
         sessionId: sessionId ?? '',
         messages: [],
         notices: [],
+        openElsewhere: false,
         status: 'loading',
         error: '',
       };
