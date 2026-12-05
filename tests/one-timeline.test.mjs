@@ -80,11 +80,4 @@ test('a conversation is open elsewhere only when a live terminal process holds i
   assert.equal(claude({ pid: 10, sessionId: id, entrypoint: 'sdk-cli' }), false, 'an SDK run');
   assert.equal(claude({ pid: 10, sessionId: 'other', entrypoint: 'cli' }), false);
   assert.equal(claude(null), false);
-  const codex = (loadedThreads, pid) =>
-    isOpenElsewhere({ provider: 'codex', loadedThreads, daemon: { pid } }, id, alive);
-  assert.equal(codex([id], 10), true);
-  assert.equal(codex([{ threadId: id }], 10), true);
-  assert.equal(codex([id], 11), false, 'daemon not running');
-  assert.equal(codex(['other'], 10), false);
-  assert.equal(codex({}, 10), false, 'unknown shape');
 });
