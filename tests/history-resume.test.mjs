@@ -55,7 +55,7 @@ async function fixture(t) {
   };
   const service = new DesktopService('/fixture/storage', () => {}, {
     newId: () => `app-${++sequence}`,
-    permissionDefault: async () => 'acceptEdits',
+    permissionDefault: async () => ({ mode: 'acceptEdits', repoBypass: false }),
     discoverProviders: async () =>
       ['claude', 'codex'].map((id) => ({ id, available: true, executable: `/fixture/${id}` })),
     models: {

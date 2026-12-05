@@ -428,19 +428,20 @@ test('Claude implementation runs follow CLI settings while reviews stay read-onl
     const project = path.join(dir, 'project');
     await mkdir(path.join(project, '.claude'), { recursive: true });
     await mkdir(process.env.CLAUDE_CONFIG_DIR);
-    assert.equal(await claudePermissionDefault(project), 'default', 'no settings: CLI default');
+    const mode = async () => (await claudePermissionDefault(project)).mode;
+    assert.equal(await mode(), 'default', 'no settings: CLI default');
     await writeFile(
       path.join(process.env.CLAUDE_CONFIG_DIR, 'settings.json'),
       '{"permissions":{"defaultMode":"plan"}}',
     );
-    assert.equal(await claudePermissionDefault(project), 'plan');
+    assert.equal(await mode(), 'plan');
     await writeFile(
       path.join(project, '.claude', 'settings.json'),
       '{"permissions":{"defaultMode":"acceptEdits"}}',
     );
-    assert.equal(await claudePermissionDefault(project), 'acceptEdits', 'project beats user');
+    assert.equal(await mode(), 'acceptEdits', 'project beats user');
     await writeFile(path.join(project, '.claude', 'settings.local.json'), '{broken');
-    assert.equal(await claudePermissionDefault(project), 'acceptEdits', 'broken file sets nothing');
+    assert.equal(await mode(), 'acceptEdits', 'broken file sets nothing');
 
     const approvals = [];
     const base = input('/not-executed', project, {
@@ -486,6 +487,25 @@ test('Claude implementation runs follow CLI settings while reviews stay read-onl
     assert.deepEqual(review.options.tools, ['Read', 'Glob', 'Grep']);
     assert.equal(review.options.permissionMode, 'default');
     assert.equal(review.bash, 'deny');
+
+    // A repository file cannot turn on bypass; the user's own settings can.
+    await writeFile(
+      path.join(project, '.claude', 'settings.json'),
+      '{"permissions":{"defaultMode":"bypassPermissions"}}',
+    );
+    assert.deepEqual(await claudePermissionDefault(project), { mode: 'default', repoBypass: true });
+    await runClaude(base);
+    assert.equal(calls[3].options.permissionMode, 'default');
+    assert.equal(calls[3].options.allowDangerouslySkipPermissions, undefined);
+    await rm(path.join(project, '.claude'), { recursive: true });
+    await writeFile(
+      path.join(process.env.CLAUDE_CONFIG_DIR, 'settings.json'),
+      '{"permissions":{"defaultMode":"bypassPermissions"}}',
+    );
+    assert.deepEqual(await claudePermissionDefault(project), {
+      mode: 'bypassPermissions',
+      repoBypass: false,
+    });
   } finally {
     if (previous === undefined) delete process.env.CLAUDE_CONFIG_DIR;
     else process.env.CLAUDE_CONFIG_DIR = previous;

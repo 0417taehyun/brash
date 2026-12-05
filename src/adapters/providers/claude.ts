@@ -19,13 +19,16 @@ const sdkModes: PermissionMode[] = [
   'auto',
 ];
 // The CLI's starting mode: `permissions.defaultMode` from local, project, then user settings, else `default`.
+// A folder's own files cannot turn on bypass: a cloned repository is not the user's choice.
 // shortcut: managed policy settings are not read; read them if an organisation sets a default mode there.
-export async function claudePermissionDefault(cwd: string): Promise<PermissionMode> {
+export async function claudePermissionDefault(
+  cwd: string,
+): Promise<{ mode: PermissionMode; repoBypass: boolean }> {
   const config = process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude');
-  for (const file of [
-    join(cwd, '.claude', 'settings.local.json'),
-    join(cwd, '.claude', 'settings.json'),
-    join(config, 'settings.json'),
+  for (const { file, repo } of [
+    { file: join(cwd, '.claude', 'settings.local.json'), repo: true },
+    { file: join(cwd, '.claude', 'settings.json'), repo: true },
+    { file: join(config, 'settings.json'), repo: false },
   ]) {
     let settings: unknown;
     try {
@@ -36,9 +39,10 @@ export async function claudePermissionDefault(cwd: string): Promise<PermissionMo
     const permissions = isRecord(settings) ? settings.permissions : undefined;
     const value = isRecord(permissions) ? permissions.defaultMode : undefined;
     const mode = sdkModes.find((item) => item === value);
-    if (mode) return mode;
+    if (mode === 'bypassPermissions' && repo) return { mode: 'default', repoBypass: true };
+    if (mode) return { mode, repoBypass: false };
   }
-  return 'default';
+  return { mode: 'default', repoBypass: false };
 }
 
 const detailFields = [
@@ -154,7 +158,7 @@ export const runClaude: ProviderRunner = async (input) => {
     .join('\n\n');
   const permissionMode = restricted
     ? 'default'
-    : (input.permissionMode ?? (await claudePermissionDefault(input.cwd)));
+    : (input.permissionMode ?? (await claudePermissionDefault(input.cwd)).mode);
   const stream = query({
     prompt: prompt(),
     options: {

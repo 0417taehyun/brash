@@ -173,6 +173,12 @@ export class DesktopService {
     const models = modelsResult.status === 'fulfilled' ? modelsResult.value : [];
     if (this.optionRequests.get(key) === generation) this.modelOptions.set(key, models);
     const notices: string[] = [];
+    const permission =
+      provider === 'claude' ? await this.dependencies.permissionDefault(cwd) : null;
+    if (permission?.repoBypass)
+      notices.push(
+        '이 프로젝트의 .claude 설정이 bypassPermissions를 요청했습니다. 권한 메뉴에서 직접 고를 때만 켜지고, 지금은 default로 시작합니다.',
+      );
     if (modelsResult.status === 'rejected')
       notices.push(`모델 목록 조회 실패: ${String(modelsResult.reason)}`);
     if (skillsResult.status === 'rejected')
@@ -183,7 +189,7 @@ export class DesktopService {
       models,
       skills: skillsResult.status === 'fulfilled' ? skillsResult.value.skills : [],
       notices,
-      permissionMode: provider === 'claude' ? await this.dependencies.permissionDefault(cwd) : null,
+      permissionMode: permission?.mode ?? null,
     };
   }
   historyList(provider: HistoryProvider, cursor: string | null) {

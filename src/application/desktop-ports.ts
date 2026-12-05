@@ -80,7 +80,7 @@ export type DesktopDependencies = {
   workspace: DesktopWorkspace;
   newId: () => string;
   // The Claude permission mode the user's settings start in for a folder.
-  permissionDefault: (cwd: string) => Promise<string>;
+  permissionDefault: (cwd: string) => Promise<{ mode: string; repoBypass: boolean }>;
   discoverProviders: () => Promise<DesktopState['providers']>;
   // Whether a terminal has this native conversation open; omitted means it is never known to be.
   openElsewhere?: (provider: Provider, id: string) => Promise<boolean>;
