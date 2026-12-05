@@ -39,6 +39,7 @@ export function websocket(
   let fragments: Buffer[] = [];
   let fragmentBytes = 0;
   let seen = Date.now();
+  let pongs = 0;
   const waiting: Buffer[] = [];
   const write = (opcode: number, payload: Buffer) => {
     if (done) return;
@@ -100,6 +101,7 @@ export function websocket(
       buffer = buffer.subarray(offset + length);
       const opcode = first & 0x0f;
       if (opcode === 9) write(10, payload);
+      else if (opcode === 10) pongs++;
       else if (opcode === 8) close(new Error('Codex shared server closed the connection'));
       else if (opcode <= 2) {
         fragmentBytes += payload.length;
@@ -122,5 +124,7 @@ export function websocket(
     ping: () => write(9, Buffer.alloc(0)),
     /** Milliseconds since the last bytes arrived; a ping's pong counts. */
     idle: () => Date.now() - seen,
+    /** Whether the server has answered a ping, so its silence can mean it is gone. */
+    answersPings: () => pongs > 0,
   };
 }

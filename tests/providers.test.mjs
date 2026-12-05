@@ -656,6 +656,10 @@ test('WebSocket client masks what it sends, answers pings and joins fragments', 
   await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(received, ['{"a":1}']);
   assert.deepEqual(closed, []);
+  assert.equal(socket.answersPings(), false, 'silence means nothing until a pong arrives');
+  fromServer.write(frame(0x8a, Buffer.alloc(0)));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(socket.answersPings(), true);
   const bytes = Buffer.concat(written);
   assert.match(bytes.toString('latin1'), /^GET \/ HTTP\/1\.1\r\n[^]*Upgrade: websocket/);
   // Decode the client's frames: every one is masked.

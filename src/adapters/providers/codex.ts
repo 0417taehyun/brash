@@ -644,7 +644,9 @@ export const runCodex: ProviderRunner = async (input) => {
         void daemonPid().then((pid) => {
           const socket = connection.socket;
           if (closing || reconnecting || !socket) return;
-          if (socket.idle() > 15000 || pid !== daemon)
+          // Silence counts only once the daemon has shown it answers pings; otherwise a long quiet
+          // tool run would reconnect every 15 s. A new daemon pid or the proxy exiting still ends it.
+          if ((socket.answersPings() && socket.idle() > 15000) || pid !== daemon)
             void closeGroup(connection.child).catch(() => undefined);
           else socket.ping();
         });
