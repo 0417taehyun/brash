@@ -66,17 +66,19 @@ function approvalDetail(
 ): string {
   const fields = detailFields.flatMap((key) => {
     const value = toolInput[key];
-    return typeof value === 'string' && value.trim() ? [`${key}: ${value.slice(0, 4000)}`] : [];
+    return typeof value === 'string' && value.trim() ? [`${key}: ${value.slice(0, 300)}`] : [];
   });
+  // The whole input follows the key line, so no flag that changes the tool's behaviour is hidden.
+  const full = JSON.stringify(toolInput, null, 2);
   return [
     options.title ?? '',
     options.decisionReason ? `reason: ${options.decisionReason}` : '',
     options.blockedPath ? `blocked path: ${options.blockedPath}` : '',
-    ...(fields.length ? fields : [JSON.stringify(toolInput).slice(0, 4000)]),
+    ...fields,
+    `전체 입력:\n${full.length > 6000 ? `${full.slice(0, 6000)}\n… (잘림: ${full.length}자 중 6000자)` : full}`,
   ]
     .filter(Boolean)
-    .join('\n')
-    .slice(0, 12000);
+    .join('\n');
 }
 
 export const runClaude: ProviderRunner = async (input) => {

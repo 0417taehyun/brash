@@ -482,7 +482,8 @@ test('Claude implementation runs follow CLI settings while reviews stay read-onl
     assert.equal(implement.bash, 'allow');
     assert.equal(bypass.options.permissionMode, 'bypassPermissions');
     assert.equal(bypass.options.allowDangerouslySkipPermissions, true);
-    assert.deepEqual(approvals, ['command: git commit', 'command: git commit']);
+    assert.equal(approvals.length, 2);
+    assert.equal(approvals[0], 'command: git commit\n전체 입력:\n{\n  "command": "git commit"\n}');
     assert.deepEqual(review.options.settingSources, []);
     assert.deepEqual(review.options.tools, ['Read', 'Glob', 'Grep']);
     assert.equal(review.options.permissionMode, 'default');
