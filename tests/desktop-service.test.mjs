@@ -172,6 +172,29 @@ test('question response is scoped to pending request and completion persists onl
     await rm(root, { recursive: true, force: true });
   }
 });
+test('approval requests that arrive together are shown one after another, never dropped', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'brash-service-'));
+  const ask = (input, id) => input.interact({ id, kind: 'approval', title: 'Bash', detail: id });
+  const service = fakeService(root, async (input) => {
+    const answers = await Promise.all([ask(input, 'first'), ask(input, 'second')]);
+    return { status: 'completed', text: answers.map((answer) => answer.decision).join() };
+  });
+  try {
+    const id = await service.create('claude', await project(root));
+    service.send({ sessionId: id, text: 'hello', attachmentIds: [] });
+    const run = () => service.snapshot().sessions[0].runs[0];
+    await until(() => run().interaction?.id === 'first');
+    service.respond(run().id, { requestId: 'first', decision: 'allow' });
+    assert.equal(run().status, 'waiting');
+    assert.equal(run().interaction?.id, 'second');
+    service.respond(run().id, { requestId: 'second', decision: 'deny' });
+    await until(() => run().status === 'completed');
+    assert.equal(run().text, 'allow,deny');
+  } finally {
+    await service.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
 test('cancellation stays stopping until provider has finished cleanup', async () => {
   const root = await mkdtemp(join(tmpdir(), 'brash-cancel-'));
   let finish;

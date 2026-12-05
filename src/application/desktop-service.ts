@@ -25,15 +25,18 @@ import type {
   Artifact,
 } from '../contracts/desktop.js';
 const activeStatuses = new Set(['running', 'waiting', 'stopping']);
+type Waiter = {
+  request: Interaction;
+  resolve: (value: InteractionAnswer) => void;
+  reject: (error: Error) => void;
+};
 type Pending = {
   sessionId: string;
   run: Run;
   controller: AbortController;
-  answer: {
-    request: Interaction;
-    resolve: (value: InteractionAnswer) => void;
-    reject: (error: Error) => void;
-  } | null;
+  // The request on screen; requests that arrive meanwhile wait in `queue`, in order.
+  answer: Waiter | null;
+  queue: Waiter[];
 };
 export class DesktopService {
   readonly store: SessionStore;
@@ -688,7 +691,13 @@ export class DesktopService {
     selectedSkill?: SelectedSkill,
     instructions?: string,
   ) {
-    const p: Pending = { sessionId: s.id, run: r, controller: new AbortController(), answer: null };
+    const p: Pending = {
+      sessionId: s.id,
+      run: r,
+      controller: new AbortController(),
+      answer: null,
+      queue: [],
+    };
     this.pending.set(r.id, p);
     const explanationOnly = s.messages.some(
       (message) => message.runId === r.id && message.uiAction !== undefined,
@@ -780,20 +789,9 @@ export class DesktopService {
         interact: (request) => {
           if (p.controller.signal.aborted)
             return Promise.reject(new Error('실행이 중단되었습니다.'));
-          if (p.answer)
-            return Promise.reject(new Error('동시에 여러 승인 요청을 처리할 수 없습니다.'));
-          r.status = 'waiting';
-          r.interaction = request;
-          this.hostEvent(
-            r,
-            `${r.id}:interaction:${request.id}`,
-            request.kind,
-            'started',
-            request.kind === 'approval' ? 'Waiting for user approval' : 'Waiting for user answer',
-          );
-          this.broadcast();
           return new Promise((resolve, reject) => {
-            p.answer = { request, resolve, reject };
+            if (p.answer) p.queue.push({ request, resolve, reject });
+            else this.showInteraction(p, { request, resolve, reject });
           });
         },
       });
@@ -817,8 +815,9 @@ export class DesktopService {
       r.error = error instanceof Error ? error.message : '실행 실패';
     } finally {
       clearTimeout(timeout);
-      p.answer?.reject(new Error('실행이 끝났습니다.'));
+      for (const waiter of [p.answer, ...p.queue]) waiter?.reject(new Error('실행이 끝났습니다.'));
       p.answer = null;
+      p.queue = [];
       r.interaction = null;
       r.endedAt = new Date().toISOString();
       try {
@@ -917,6 +916,28 @@ export class DesktopService {
     }
     p.answer = null;
     waiter.resolve(answer);
+    const next = p.queue.shift();
+    if (next)
+      try {
+        this.showInteraction(p, next);
+      } catch (error) {
+        next.reject(error instanceof Error ? error : new Error('승인 요청을 표시하지 못했습니다.'));
+      }
+    this.broadcast();
+  }
+  private showInteraction(p: Pending, waiter: Waiter) {
+    const r = p.run;
+    const request = waiter.request;
+    r.status = 'waiting';
+    r.interaction = request;
+    this.hostEvent(
+      r,
+      `${r.id}:interaction:${request.id}`,
+      request.kind,
+      'started',
+      request.kind === 'approval' ? 'Waiting for user approval' : 'Waiting for user answer',
+    );
+    p.answer = waiter;
     this.broadcast();
   }
 
@@ -926,8 +947,10 @@ export class DesktopService {
     p.run.status = 'stopping';
     const request = p.answer?.request;
     p.controller.abort();
-    p.answer?.reject(new Error('사용자가 중단을 요청했습니다.'));
+    for (const waiter of [p.answer, ...p.queue])
+      waiter?.reject(new Error('사용자가 중단을 요청했습니다.'));
     p.answer = null;
+    p.queue = [];
     try {
       this.hostEvent(
         p.run,

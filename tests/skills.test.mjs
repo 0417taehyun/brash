@@ -266,3 +266,33 @@ test('Claude native command execution errors remain failed runs', async (t) => {
     /Native fixture failed/,
   );
 });
+
+test('a failed approval request fails the Claude run instead of completing it', async (t) => {
+  const {
+    dir,
+    module: { runClaude },
+  } = await fixture(
+    t,
+    `export function query({options}){return {async *[Symbol.asyncIterator](){
+      await options.canUseTool('Bash',{command:'git push'},{signal:new AbortController().signal}).catch(()=>{});
+      yield {type:'result',subtype:'success',usage:{},result:'done'};
+    },close(){},async interrupt(){}}}`,
+  );
+  await assert.rejects(
+    runClaude({
+      provider: 'claude',
+      executable: '/not-spawned',
+      cwd: dir,
+      prompt: 'request',
+      permissionMode: 'default',
+      attachments: [],
+      readOnly: false,
+      signal: new AbortController().signal,
+      onEvent: () => {},
+      interact: async () => {
+        throw new Error('approval store failed');
+      },
+    }),
+    /approval store failed/,
+  );
+});

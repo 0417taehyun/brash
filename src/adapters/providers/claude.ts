@@ -156,6 +156,18 @@ export const runClaude: ProviderRunner = async (input) => {
   ]
     .filter(Boolean)
     .join('\n\n');
+  // A failed approval or question ends the run as failed; it is never read as a denial.
+  let interactionError: Error | undefined;
+  const ask: typeof input.interact = async (request) => {
+    try {
+      return await input.interact(request);
+    } catch (error) {
+      interactionError ??=
+        error instanceof Error ? error : new Error('승인 요청을 처리하지 못했습니다.');
+      controller.abort(interactionError);
+      throw interactionError;
+    }
+  };
   const permissionMode = restricted
     ? 'default'
     : (input.permissionMode ?? (await claudePermissionDefault(input.cwd)).mode);
@@ -238,7 +250,7 @@ export const runClaude: ProviderRunner = async (input) => {
         const id = randomUUID();
         if (toolName === 'AskUserQuestion') {
           const parsed = questions(toolInput.questions, 'claude');
-          const answer = await input.interact({
+          const answer = await ask({
             id,
             kind: 'question',
             title: 'Claude Code 질문',
@@ -259,7 +271,7 @@ export const runClaude: ProviderRunner = async (input) => {
           };
         }
         // Every other ask the user's settings leave open comes to the host approval.
-        const answer = await input.interact({
+        const answer = await ask({
           id,
           kind: 'approval',
           title: `Claude Code · ${toolName}`,
@@ -404,11 +416,12 @@ export const runClaude: ProviderRunner = async (input) => {
       }
     }
     if (input.signal.aborted) return { status: 'cancelled', text };
+    if (interactionError) throw interactionError;
     if (!receivedResult) throw new Error('Claude connection ended without a terminal result');
     return { status: 'completed', text, ...(sessionId ? { sessionId } : {}) };
   } catch (error) {
     if (input.signal.aborted) return { status: 'cancelled', text };
-    throw error;
+    throw interactionError ?? error;
   } finally {
     releasePrompt();
     clearTimeout(timeout);
