@@ -203,7 +203,7 @@ test('native send supplies the original id and only new user context, with separ
   );
 });
 
-test('native concurrency excludes duplicate ids across workspace aliases and other sessions in the same workspace', async (t) => {
+test('native concurrency excludes duplicate ids across workspace aliases but runs other conversations in the same project', async (t) => {
   const { service, controls, calls } = await fixture(t);
   const original = await service.resumeHistory('claude', nativeId);
   const alias = await service.create('claude', '/fixture/alias', { id: nativeId, title: 'Alias' });
@@ -224,11 +224,13 @@ test('native concurrency excludes duplicate ids across workspace aliases and oth
       /실행 중/,
     );
     assert.throws(
-      () => service.send({ sessionId: sameWorkspace, text: 'same workspace', attachmentIds: [] }),
+      () => service.send({ sessionId: original, text: 'second turn', attachmentIds: [] }),
       /실행 중/,
+      'one conversation never takes two turns at once',
     );
+    service.send({ sessionId: sameWorkspace, text: 'same workspace', attachmentIds: [] });
     service.send({ sessionId: independent, text: 'independent', attachmentIds: [] });
-    assert.equal(calls.length, 2);
+    assert.equal(calls.length, 3);
   } finally {
     gate.resolve();
     await settled(service);
@@ -558,7 +560,7 @@ test('Codex to Claude handoff uses chronological text pages and excludes tools a
   assert.deepEqual(calls[0].attachments, []);
 });
 
-test('handoff bounded history is explicit and same-project execution guard survives transfer', async (t) => {
+test('handoff bounded history is explicit and the transferred conversation runs beside its source', async (t) => {
   const { service, controls, calls } = await fixture(t);
   controls.read = async () => ({
     session: controls.source,
@@ -581,11 +583,8 @@ test('handoff bounded history is explicit and same-project execution guard survi
   };
   try {
     service.send({ sessionId: source, text: 'start', attachmentIds: [] });
-    assert.throws(
-      () => service.send({ sessionId: id, text: 'blocked', attachmentIds: [] }),
-      /실행 중/,
-    );
-    assert.equal(calls.length, 1);
+    service.send({ sessionId: id, text: 'same project', attachmentIds: [] });
+    assert.equal(calls.length, 2);
   } finally {
     gate.resolve();
     await settled(service);

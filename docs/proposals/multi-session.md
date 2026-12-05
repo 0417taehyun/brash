@@ -12,7 +12,7 @@ The user wants mouse-friendly management of several agents: grouped tabs, a coll
 
 ## Running in the same project
 
-The CLIs can run several conversations in one project; Brash blocks it today (one run per project folder or native conversation), which is an app policy, not a technical limit. The user prefers a warning with choices: continue in the same folder, use a separate worktree, or start after the current run. A warning cannot prevent conflicts, since the files a run will touch are unknown in advance. Creating a worktree is an explicit file operation, and accepting a warning never relaxes tool approvals.
+The CLIs can run several conversations in one project, and so does Brash (2026-12-05): only one conversation, or two bound to one CLI session, is kept to one turn at a time. The composer says when another conversation is running in the same folder. Earlier the user preferred a warning with choices: continue in the same folder, use a separate worktree, or start after the current run; the worktree choice is not built. A warning cannot prevent conflicts, since the files a run will touch are unknown in advance. Creating a worktree is an explicit file operation, and accepting a warning never relaxes tool approvals.
 
 ## Runs that outlive the window
 

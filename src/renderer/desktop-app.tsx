@@ -539,6 +539,15 @@ export default function DesktopApp() {
       });
   };
   const activeRun = session?.runs.find(pending);
+  const neighbourRunning = Boolean(
+    session &&
+    state?.sessions.some(
+      (other) =>
+        other.id !== session.id &&
+        other.workspacePath === session.workspacePath &&
+        other.runs.some(pending),
+    ),
+  );
   const selectedFiles = session ? (files[session.id] ?? []) : [];
   const canUseProvider =
     state?.providers.some((item) => item.id === provider && item.available) ?? false;
@@ -828,10 +837,15 @@ export default function DesktopApp() {
                   ? t('앞 턴이 끝나면 이어서 보냅니다', 'Sends when the turn in progress ends')
                   : activeRun
                     ? runLabels()[activeRun.status]
-                    : t(
-                        '첨부: 이미지 20 MB · 기타 50 MB',
-                        'Attachments: images 20 MB · other files 50 MB',
-                      )}
+                    : neighbourRunning
+                      ? t(
+                          '이 프로젝트에서 다른 대화도 실행 중입니다 · 같은 파일을 고치면 서로 덮어쓸 수 있습니다',
+                          'Another conversation is running in this project · Edits to the same file can overwrite each other',
+                        )
+                      : t(
+                          '첨부: 이미지 20 MB · 기타 50 MB',
+                          'Attachments: images 20 MB · other files 50 MB',
+                        )}
               </Small>
             }
             drawer={

@@ -124,7 +124,7 @@ Everything is plain text on this machine. Provider output, paths and tool argume
 
 - macOS only. The app does not start on other systems.
 - Closing the window quits the app and cancels running work; it waits up to 8 seconds for runs to stop.
-- One run at a time per project folder or native conversation. A terminal holding the same conversation is detected only through the CLIs' internal process lists (see CLI history); an unreadable list blocks nothing.
+- One run at a time per conversation or native conversation; conversations in one project folder run side by side, and the composer says when another one is running there, since their edits to one file can overwrite each other. A terminal holding the same conversation is detected only through the CLIs' internal process lists (see CLI history); an unreadable list blocks nothing.
 - No terminal inside a conversation.
 - History shows at most the latest 10,000 events and 256 documents per conversation, and reads up to 100 pages. A live run keeps up to 1,000 observations and 500 UI events.
 - Codex history comes from the App Server index; unindexed logs are not scanned.

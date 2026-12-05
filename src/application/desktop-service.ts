@@ -470,18 +470,20 @@ export class DesktopService {
     const s = this.getSession(input.sessionId);
     if (this.preparingReview)
       throw new Error('리뷰 자료를 준비하고 있습니다. 잠시 후 다시 시도하세요.');
+    // Conversations in one project run side by side, as several terminals would; only one
+    // conversation, here or bound twice to one CLI session, must never take two turns at once.
     if (
       Array.from(this.pending.values()).some((p) => {
         const other = this.getSession(p.sessionId);
         return (
-          other.workspacePath === s.workspacePath ||
+          other.id === s.id ||
           (s.nativeSession !== undefined &&
             other.provider === s.provider &&
             other.nativeSession?.id === s.nativeSession.id)
         );
       })
     )
-      throw new Error('이 프로젝트에서 실행 중인 작업을 먼저 마무리하세요.');
+      throw new Error('이 대화에서 실행 중인 작업을 먼저 마무리하세요.');
     let text = input.text;
     let provider = input.provider ?? s.provider;
     if (s.nativeSession && provider !== s.provider)
