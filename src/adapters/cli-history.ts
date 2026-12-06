@@ -9,9 +9,11 @@ import {
   claudeRowKind,
   claudeTypedText,
   extractHistoryEvidence,
+  latestEvents,
 } from './history-extraction.js';
 import type { AgentRecord } from './history-extraction.js';
 import { usageLimits } from '../contracts/history-evidence.js';
+import { knownCodexItemTypes } from '../contracts/compatibility.js';
 import type { HistoryEvidencePage } from '../contracts/history-evidence.js';
 import type { HistoryReader } from '../application/desktop-ports.js';
 import { randomUUID } from 'node:crypto';
@@ -192,7 +194,7 @@ function codexMessage(value: unknown): HistoryMessage[] {
   const row = object(wrapper.item);
   const id = `${text(wrapper.turnId, 200)}:${text(row.id, 200)}`;
   const kind = text(row.type, 100);
-  if (hiddenCodexItems.has(kind)) return [];
+  if (hiddenCodexItems.has(kind) || !knownCodexItemTypes.has(kind)) return [];
   if (kind === 'userMessage')
     return [
       { id, role: 'user', text: brashTypedText(content(row.content)) || '[텍스트 없는 메시지]' },
@@ -593,7 +595,7 @@ export function createHistoryReader(
       ),
     evidence: async (provider, id) => {
       const first = await reader.read(provider, id, null);
-      const combined: HistoryEvidencePage = { documents: [], events: [], notices: [] };
+      const combined: HistoryEvidencePage = { documents: [], events: [], notices: [], unseen: 0 };
       if (provider === 'claude' && sources.claudeEvidence) {
         let entries: unknown[] | null = null;
         try {
@@ -645,11 +647,13 @@ export function createHistoryReader(
         if (provider === 'codex') combined.events.unshift(...evidence.events);
         else combined.events.push(...evidence.events);
         combined.notices.push(...evidence.notices);
+        combined.unseen = (combined.unseen ?? 0) + (evidence.unseen ?? 0);
         if (!more) break;
         if (count === 99) combined.notices.push('history-page-limit');
       }
-      if (combined.events.length > 10000) combined.notices.push('history-event-limit');
-      combined.events = combined.events.slice(-10000);
+      if (combined.events.filter((event) => event.kind !== 'unknown').length > 10000)
+        combined.notices.push('history-event-limit');
+      combined.events = latestEvents(combined.events);
       if (new Set(combined.documents.map((document) => document.path)).size > 256)
         combined.notices.push('history-document-limit');
       combined.documents = [

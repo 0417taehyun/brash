@@ -9,6 +9,7 @@ import type { SelectedSkill } from '../application/provider.js';
 import { randomUUID } from 'node:crypto';
 import { isAbsolute } from 'node:path';
 import { spawnGroup, closeGroup } from './providers/process.js';
+import type { CodexMethod } from '../contracts/compatibility.js';
 
 type Stop = () => Promise<void>;
 type Register = (stop: Stop) => () => void;
@@ -200,10 +201,7 @@ async function loadCodex(
       fail(new Error('Codex 스킬 조회 JSON 형식이 올바르지 않습니다.'));
     }
   });
-  const call = (
-    method: 'initialize' | 'skills/list',
-    params: Record<string, unknown>,
-  ): Promise<unknown> =>
+  const call = (method: CodexMethod, params: Record<string, unknown>): Promise<unknown> =>
     new Promise((resolve, reject) => {
       if (failure) {
         reject(failure);

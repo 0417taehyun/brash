@@ -164,11 +164,13 @@ export function HistoryObservability({
         ? derivedSpan(t, item).label
         : item.kind === 'host'
           ? peerLabel(t, item)
-          : item.label === 'Tool result'
-            ? t('도구 결과', 'Tool result')
-            : item.kind === 'skill' && item.detail
-              ? `/${item.detail}`
-              : item.label;
+          : item.kind === 'unknown'
+            ? t(`알 수 없음: ${item.label}`, `Unknown: ${item.label}`)
+            : item.label === 'Tool result'
+              ? t('도구 결과', 'Tool result')
+              : item.kind === 'skill' && item.detail
+                ? `/${item.detail}`
+                : item.label;
   const who = providerName(provider, t('앱', 'App'));
   const laneTitle = ({ kind }: { kind: LaneKind }) =>
     titleFor(t, who, `${who} · ${t('응답 구간', 'Responses')}`, kind);
@@ -189,6 +191,9 @@ export function HistoryObservability({
     t(`도구 ${total.tools}건`, `${total.tools} tool calls`),
     ...(total.unknownRows && total.tokens.unknown !== 'all'
       ? [t(`알 수 없음 포함 ${total.unknownRows}건`, `${total.unknownRows} with unknown values`)]
+      : []),
+    ...(evidence.unseen
+      ? [t(`처음 보는 기록 ${evidence.unseen}건`, `${evidence.unseen} unseen records`)]
       : []),
     ...(unrecorded.length
       ? [

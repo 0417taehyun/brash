@@ -23,6 +23,14 @@ await build({
   outfile: join(folder, 'transport.mjs'),
 });
 const { createCodexHistorySource } = await import(join(folder, 'transport.mjs'));
+await build({
+  entryPoints: ['src/renderer/request-model.ts'],
+  bundle: true,
+  platform: 'node',
+  format: 'esm',
+  outfile: join(folder, 'request-model.mjs'),
+});
+const { requestRows } = await import(join(folder, 'request-model.mjs'));
 test.after(() => rm(folder, { recursive: true, force: true }));
 const id = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const claude = (n) => ({
@@ -128,7 +136,7 @@ test('transcripts keep chronological pages and show what was said, not tool call
   assert.equal(calls.length, 2);
 });
 
-test('Codex item wrapper conversion preserves unknown records and enforces visible output bounds', async () => {
+test('Codex item wrapper conversion leaves unseen records out and enforces visible output bounds', async () => {
   let request;
   const reader = createHistoryReader(
     sources({
@@ -183,12 +191,12 @@ test('Codex item wrapper conversion preserves unknown records and enforces visib
   assert.equal(request.sortDirection, 'asc');
   assert.deepEqual(
     page.messages.map((m) => m.role),
-    ['user', 'assistant', 'notice', 'notice'],
-    'tool items are not listed',
+    ['user', 'assistant', 'notice'],
+    'tool items and unseen records are not listed',
   );
   assert.match(page.messages[0].text, /이미지/);
   assert.ok(page.messages[1].text.length <= 20100);
-  assert.match(page.messages[2].text, /futureRecord/);
+  assert.doesNotMatch(JSON.stringify(page), /futureRecord/);
   assert.doesNotMatch(JSON.stringify(page), /DO_NOT_SHOW/);
   assert.ok(page.notices.some((x) => /일부/.test(x)));
 });
@@ -448,4 +456,60 @@ test('a part read from the end of a record keeps only its whole lines', () => {
   assert.equal(wholeLines(Buffer.from('a very long line with no end'), 100), null);
   assert.equal(wholeLines(Buffer.from('end of a long line\n'), 100), null);
   assert.deepEqual(wholeLines(Buffer.from('end of a long line\n'), 0), { start: 0, end: 19 });
+});
+
+test('rows of a kind never seen before stay as unknown events and are counted, not shown', async () => {
+  const reader = createHistoryReader(
+    sources({
+      claudeEvidence: async () => [
+        {
+          uuid: 'u1',
+          type: 'user',
+          timestamp: '2026-12-04T00:00:00.000Z',
+          message: { content: 'Hello' },
+        },
+        {
+          uuid: 'a1',
+          type: 'assistant',
+          timestamp: '2026-12-04T00:00:03.000Z',
+          message: { content: [{ type: 'tool_use', id: 'tool', name: 'Read', input: {} }] },
+        },
+        ...Array.from({ length: 12000 }, () => ({ type: 'future-row', note: 'DO_NOT_SHOW' })),
+        {
+          uuid: 'n1',
+          type: 'future-row',
+          timestamp: '2026-12-04T01:00:00.000Z',
+          message: { content: 'DO_NOT_SHOW' },
+        },
+        { uuid: 'm1', type: 'mode', mode: 'default' },
+      ],
+      codex: async (method) =>
+        method === 'thread/list'
+          ? { data: [codex(1)], nextCursor: null }
+          : {
+              data: [
+                { turnId: 't', item: { id: 'c1', type: 'userMessage', content: [] } },
+                { turnId: 't', item: { id: 'c2', type: 'futureItem', secret: 'DO_NOT_SHOW' } },
+                { turnId: 't', item: { id: 'c3', type: 'plan' } },
+              ],
+              nextCursor: null,
+            },
+    }),
+  );
+  await reader.list('claude', null);
+  await reader.list('codex', null);
+  const claude = await reader.evidence('claude', id(1));
+  const codexEvidence = await reader.evidence('codex', id(1));
+  const unknown = (events) =>
+    events.filter((event) => event.kind === 'unknown').map((event) => event.label);
+  assert.deepEqual(new Set(unknown(claude.events)), new Set(['future-row']));
+  assert.equal(unknown(claude.events).length, 200, 'unseen rows keep a small list of their own');
+  assert.deepEqual(unknown(codexEvidence.events), ['futureItem']);
+  assert.deepEqual([claude.unseen, codexEvidence.unseen], [12001, 1]);
+  assert.doesNotMatch(JSON.stringify([claude, codexEvidence]), /DO_NOT_SHOW/);
+  const { rows } = requestRows(claude.events, claude.usage, 'claude');
+  assert.equal(rows[0].response, 3000, 'an unseen row an hour later does not stretch the response');
+  const page = await reader.read('codex', id(1), null);
+  assert.doesNotMatch(JSON.stringify(page), /futureItem|DO_NOT_SHOW/);
+  await reader.close();
 });

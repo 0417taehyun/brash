@@ -24,6 +24,7 @@ import type {
   ObservationEvent,
   Artifact,
 } from '../contracts/desktop.js';
+import type { CodexCompatibility } from '../contracts/compatibility.js';
 const activeStatuses = new Set(['running', 'waiting', 'stopping']);
 type Waiter = {
   request: Interaction;
@@ -42,6 +43,7 @@ export class DesktopService {
   readonly store: SessionStore;
   readonly sessions: Session[];
   providers: DesktopState['providers'] = [];
+  codexCompatibility: CodexCompatibility | null = null;
   private readonly artifactRequests = new Map<string, number>();
   private readonly optionRequests = new Map<string, number>();
   private readonly modelOptions = new Map<string, ModelOption[]>();
@@ -398,7 +400,16 @@ export class DesktopService {
     this.store.save(this.sessions);
   }
   snapshot(): DesktopState {
-    return { sessions: this.sessions, providers: this.providers, storagePath: this.storagePath };
+    return {
+      sessions: this.sessions,
+      providers: this.providers,
+      storagePath: this.storagePath,
+      ...(this.codexCompatibility ? { codexCompatibility: this.codexCompatibility } : {}),
+    };
+  }
+  showCodexCompatibility(compatibility: CodexCompatibility) {
+    this.codexCompatibility = compatibility;
+    this.broadcast();
   }
   private broadcast(persist = false) {
     if (persist) this.store.save(this.sessions);

@@ -1,0 +1,51 @@
+{
+  "provider": "codex",
+  "version": "0.174.0",
+  "names": {
+    "method": [
+      "initialize",
+      "initialized",
+      "thread/start",
+      "thread/resume",
+      "thread/list",
+      "thread/items/list",
+      "thread/turns/list",
+      "thread/queue/add",
+      "thread/queue/list",
+      "thread/queue/delete",
+      "turn/start",
+      "turn/interrupt",
+      "model/list",
+      "skills/list"
+    ],
+    "notification": [
+      "item/started",
+      "item/completed",
+      "item/agentMessage/delta",
+      "turn/completed",
+      "thread/tokenUsage/updated",
+      "serverRequest/resolved"
+    ],
+    "serverRequest": [
+      "item/commandExecution/requestApproval",
+      "item/fileChange/requestApproval",
+      "item/permissions/requestApproval",
+      "item/tool/requestUserInput",
+      "mcpServer/elicitation/request"
+    ],
+    "historyItem": [
+      "userMessage",
+      "agentMessage",
+      "reasoning",
+      "contextCompaction",
+      "commandExecution",
+      "fileChange",
+      "mcpToolCall",
+      "dynamicToolCall",
+      "webSearch",
+      "imageView",
+      "imageGeneration",
+      "collabAgentToolCall"
+    ]
+  }
+}

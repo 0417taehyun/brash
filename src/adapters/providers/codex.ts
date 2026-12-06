@@ -8,6 +8,7 @@ import { createInterface } from 'node:readline';
 import { randomUUID } from 'node:crypto';
 import type { ProviderRunner } from '../../application/provider.js';
 import { isRecord } from '../../contracts/desktop.js';
+import type { CodexMethod } from '../../contracts/compatibility.js';
 import type { Interaction, InteractionAnswer } from '../../contracts/desktop.js';
 import { record, string, questions, usage, attachmentPrompt } from './protocol.js';
 import { spawnGroup, closeGroup } from './process.js';
@@ -22,7 +23,11 @@ const activeWriter =
   '이 대화가 다른 Codex 화면에서 열려 있습니다. 그 화면을 닫거나 공유 서버를 쓰는 Codex로 여세요.';
 type Connection = {
   child: ChildProcessWithoutNullStreams;
-  send: (message: unknown) => void;
+  send: (
+    message:
+      | { method: CodexMethod; id?: number; params?: unknown }
+      | { id: string | number; method?: never; result?: unknown; error?: unknown },
+  ) => void;
   socket: ReturnType<typeof websocket> | null;
 };
 
@@ -224,7 +229,7 @@ export const runCodex: ProviderRunner = async (input) => {
     };
   };
   let connection = connect();
-  const call = (method: string, params: unknown): Promise<unknown> =>
+  const call = (method: CodexMethod, params: unknown): Promise<unknown> =>
     new Promise((resolve, reject) => {
       const id = ++sequence;
       const timer = setTimeout(() => {

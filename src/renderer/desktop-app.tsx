@@ -68,6 +68,7 @@ import type {
   Run,
   Session,
 } from '../contracts/desktop.js';
+import { compatibilityNotice } from '../contracts/compatibility.js';
 
 const providerNames: Record<Provider, string> = { claude: 'Claude Code', codex: 'Codex' };
 const runLabels = (): Record<Run['status'], string> => ({
@@ -770,6 +771,10 @@ export default function DesktopApp() {
       )}
     </VStack>
   );
+  const codexNotice =
+    provider === 'codex' && state?.codexCompatibility?.missing.length
+      ? compatibilityNotice(state.codexCompatibility)
+      : null;
   const chat =
     session && bridge ? (
       <ChatLayout
@@ -799,7 +804,9 @@ export default function DesktopApp() {
                     ),
                   },
                 }
-              : {})}
+              : codexNotice
+                ? { status: { type: 'warning', message: codexNotice } }
+                : {})}
             statusPosition="top"
             placeholder={
               session.nativeSession

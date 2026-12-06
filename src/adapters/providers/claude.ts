@@ -261,6 +261,7 @@ function open(
       throw turn.error;
     }
   };
+  let errorOutput = '';
   const stream = query({
     prompt: prompt(),
     options: {
@@ -317,7 +318,9 @@ function open(
           // Turn state tells a turn's end from the process's end while background tasks run.
           env: { ...options.env, CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1' },
         });
-        child.stderr.resume();
+        child.stderr.on('data', (chunk: Buffer) => {
+          errorOutput = (errorOutput + chunk.toString()).slice(-2000);
+        });
         return child;
       },
       canUseTool: async (toolName, toolInput, options) => {
@@ -574,7 +577,9 @@ function open(
     try {
       for await (const event of stream) onMessage(event);
     } catch (error) {
-      failure = error instanceof Error ? error : new Error('Claude 실행 실패');
+      const reason = error instanceof Error ? error.message : 'Claude 실행 실패';
+      const output = errorOutput.trim();
+      failure = new Error(output ? `${reason}\n${output}` : reason);
     } finally {
       const turn = current;
       current = null;

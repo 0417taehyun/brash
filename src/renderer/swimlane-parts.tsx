@@ -14,6 +14,7 @@ export const kindColor: Record<LaneKind, string> = {
   skill: 'var(--color-data-categorical-teal)',
   tool: 'var(--color-data-categorical-orange)',
   host: 'var(--color-data-categorical-green)',
+  unknown: 'var(--color-text-secondary)',
 };
 // Failed and cancelled items carry a drawn × on the mark instead of a text glyph.
 const glyph: Partial<Record<LaneStatus, string>> = {
