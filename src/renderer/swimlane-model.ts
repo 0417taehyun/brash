@@ -47,11 +47,19 @@ const ending = (start: number | null, end: number | null) =>
 /** Label of the derived span for the agent's work after a background task's notice. */
 export const afterNoticeLabel = 'After task notice';
 
-export function historyLaneItems(events: readonly HistoryEvent[], provider: string) {
+/**
+ * `lastRecords` holds, per event that opened a span (a request or a turn-starting notice), the time of
+ * the last record other than an event in it, such as a model call: the span reaches it too.
+ */
+export function historyLaneItems(
+  events: readonly HistoryEvent[],
+  provider: string,
+  lastRecords: ReadonlyMap<string, number> = new Map(),
+) {
   const items: LaneItem[] = [];
   const scopes: { id: string; label: string }[] = [];
   // Derived spans, each with the work recorded inside it; a request or a task notice starts the next one.
-  const spans: { span: LaneItem; work: LaneItem[] }[] = [];
+  const spans: { span: LaneItem; work: LaneItem[]; opener: string }[] = [];
   let scope = 'start';
   const derived = (id: string, label: string, start: number | null): LaneItem => ({
     id,
@@ -84,7 +92,7 @@ export function historyLaneItems(events: readonly HistoryEvent[], provider: stri
       });
       // Placed right after its request so it keeps record order; end and status are filled below.
       const response = derived(`response:${scope}`, 'Response', start);
-      spans.push({ span: response, work: [] });
+      spans.push({ span: response, work: [], opener: event.id });
       items.push(response);
       continue;
     }
@@ -105,14 +113,15 @@ export function historyLaneItems(events: readonly HistoryEvent[], provider: stri
     // after it is its own span, so the idle wait before it does not stretch the response.
     if (event.startsTurn === true) {
       const after = derived(`after:${event.id}`, afterNoticeLabel, start);
-      spans.push({ span: after, work: [] });
+      spans.push({ span: after, work: [], opener: event.id });
       items.push(after);
     } else spans.at(-1)?.work.push(item);
   }
-  for (const { span, work } of spans) {
-    const times = work
-      .flatMap((item) => [item.start, item.end])
-      .filter((value): value is number => value !== null);
+  for (const { span, work, opener } of spans) {
+    const times = [
+      ...work.flatMap((item) => [item.start, item.end]),
+      lastRecords.get(opener) ?? null,
+    ].filter((value): value is number => value !== null);
     span.end = validEnd(span.start, times.length ? Math.max(...times) : null);
     // Derived, so it cannot claim completion; a failed call inside it is still worth surfacing.
     // A task notice reports a task some earlier turn may have started, so its failure stays on the notice.
@@ -121,8 +130,8 @@ export function historyLaneItems(events: readonly HistoryEvent[], provider: stri
   }
   // A notice with no work after it needs no span of its own.
   const idle = new Set(
-    spans.flatMap(({ span, work }) =>
-      span.label === afterNoticeLabel && !work.length ? [span] : [],
+    spans.flatMap(({ span, work, opener }) =>
+      span.label === afterNoticeLabel && !work.length && !lastRecords.has(opener) ? [span] : [],
     ),
   );
   return { scopes: scopes.reverse(), items: items.filter((item) => !idle.has(item)) };

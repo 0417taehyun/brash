@@ -1,10 +1,17 @@
-import { readClaudeHistoryEvidence, readClaudeRecord } from './claude-history-evidence.js';
+import {
+  readClaudeAgents,
+  readClaudeHistoryEvidence,
+  readClaudeRecord,
+} from './claude-history-evidence.js';
 import {
   brashTypedText,
+  claudeAgentLaunches,
   claudeRowKind,
   claudeTypedText,
   extractHistoryEvidence,
 } from './history-extraction.js';
+import type { AgentRecord } from './history-extraction.js';
+import { usageLimits } from '../contracts/history-evidence.js';
 import type { HistoryEvidencePage } from '../contracts/history-evidence.js';
 import type { HistoryReader } from '../application/desktop-ports.js';
 import { randomUUID } from 'node:crypto';
@@ -24,6 +31,7 @@ import type { HistoryMethod } from './codex-history.js';
 
 type Sources = {
   claudeEvidence?: (session: HistorySession) => Promise<unknown[]>;
+  claudeAgents?: (session: HistorySession, agentIds: readonly string[]) => Promise<AgentRecord[]>;
   claudeRecord?: (
     projectPath: string,
     id: string,
@@ -40,6 +48,7 @@ function installedSources(): Sources {
   const codex = createCodexHistorySource();
   return {
     claudeEvidence: readClaudeHistoryEvidence,
+    claudeAgents: readClaudeAgents,
     claudeRecord: readClaudeRecord,
     claudeList: (options) => listSessions({ ...options, includeProgrammatic: true }),
     claudeInfo: (id) => getSessionInfo(id),
@@ -586,10 +595,23 @@ export function createHistoryReader(
       const first = await reader.read(provider, id, null);
       const combined: HistoryEvidencePage = { documents: [], events: [], notices: [] };
       if (provider === 'claude' && sources.claudeEvidence) {
+        let entries: unknown[] | null = null;
         try {
-          return extractHistoryEvidence(provider, await sources.claudeEvidence(first.session));
+          entries = await sources.claudeEvidence(first.session);
         } catch {
           combined.notices.push('native-transcript-unavailable');
+        }
+        if (entries) {
+          let agents: AgentRecord[] = [];
+          try {
+            const ids = claudeAgentLaunches(entries)
+              .slice(0, usageLimits.agents)
+              .map((launch) => launch.agentId);
+            if (sources.claudeAgents) agents = await sources.claudeAgents(first.session, ids);
+          } catch {
+            // Sub-agents not read stay unknown; the main record's usage is kept.
+          }
+          return extractHistoryEvidence(provider, entries, agents);
         }
       }
       let cursor: string | null = null;

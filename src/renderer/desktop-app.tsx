@@ -15,6 +15,10 @@ import { isUnsent } from './navigation-model.js';
 import { ArtifactViewer } from './session-viewer.js';
 import { LiveObservation } from './live-observation.js';
 import { HistoricalWorkspace } from './historical-workspace.js';
+import { HistoryObservability } from './history-observability.js';
+import type { HistoryEvidence } from '../contracts/history-evidence.js';
+import { RequestSummaryLine, useRequestRows } from './request-breakdown.js';
+import { answeredRequest } from './request-model.js';
 import { HandoffDialog } from './handoff-dialog.js';
 import type { HandoffSource } from '../contracts/handoff.js';
 import { SettingsMenu, useColorMode } from './settings-menu.js';
@@ -86,52 +90,53 @@ const tabNames = (): Record<TabId, string> => ({
   observability: 'Observability',
   memory: t('메모리', 'Memory'),
 });
-function SessionObservation({ session, bridge }: { session: Session; bridge: DesktopBridge }) {
-  const [scope, setScope] = useState<'history' | 'live'>(session.runs.length ? 'live' : 'history');
-  if (!session.nativeSession) return <LiveObservation session={session} bridge={bridge} />;
+const noRecord: HistoryEvidence = { documents: [], events: [], notices: [], complete: true };
+function SessionObservation({
+  session,
+  bridge,
+  focus,
+}: {
+  session: Session;
+  bridge: DesktopBridge;
+  focus: string | null;
+}) {
+  const { locale } = useLocale();
+  const runs = session.runs.map((run) => ({
+    id: run.id,
+    title:
+      session.messages.find((message) => message.runId === run.id)?.text.slice(0, 100) ??
+      (run.role === 'review' ? t('산출물 검토', 'Artifact review') : session.title),
+    startedAt: run.startedAt,
+    isActive: pending(run),
+    isFailed: run.status === 'failed',
+    nativeIds: run.observations?.flatMap((item) => item.nativeId ?? []) ?? [],
+  }));
+  const renderRun = (runId: string) => (
+    <LiveObservation key={runId} session={session} bridge={bridge} runId={runId} />
+  );
+  if (!session.nativeSession)
+    return (
+      <HistoryObservability
+        evidence={noRecord}
+        locale={locale}
+        provider="app"
+        nativeProvider={session.provider}
+        runs={runs}
+        renderRun={renderRun}
+        initialRequest={focus ?? 'latest'}
+      />
+    );
   return (
-    <VStack gap={4} style={{ minWidth: 0 }}>
-      <TabList
-        role="tablist"
-        value={scope}
-        onChange={(value) => {
-          if (value === 'history' || value === 'live') setScope(value);
-        }}
-        aria-label={t('관측 기록 출처', 'Observation source')}
-      >
-        <Tab
-          value="history"
-          label={t('기존 CLI 기록', 'Original CLI history')}
-          panelId="observation-source-content"
-        />
-        <Tab
-          value="live"
-          label={t('Brash 실행', 'Brash runs')}
-          panelId="observation-source-content"
-        />
-      </TabList>
-      <VStack
-        id="observation-source-content"
-        role="tabpanel"
-        aria-label={
-          scope === 'history'
-            ? t('기존 CLI 기록', 'Original CLI history')
-            : t('Brash 실행', 'Brash runs')
-        }
-        style={{ minWidth: 0 }}
-      >
-        {scope === 'history' ? (
-          <HistoricalWorkspace
-            key={`${session.id}:history`}
-            source={{ kind: 'session', id: session.id }}
-            bridge={bridge}
-            view="observability"
-          />
-        ) : (
-          <LiveObservation session={session} bridge={bridge} />
-        )}
-      </VStack>
-    </VStack>
+    <HistoricalWorkspace
+      source={{ kind: 'session', id: session.id }}
+      bridge={bridge}
+      view="observability"
+      nativeProvider={session.provider}
+      runs={runs}
+      renderRun={renderRun}
+      refreshKey={String(session.runs.filter((run) => !pending(run)).length)}
+      initialRequest={focus ?? 'latest'}
+    />
   );
 }
 function Small({ children }: { children: ReactNode }) {
@@ -442,6 +447,8 @@ export default function DesktopApp() {
   const [activeId, setActiveId] = useState('');
   const [selections, setSelections] = useState<Record<string, ComposerSelection>>({});
   const [view, setView] = useState<TabId>('chat');
+  // The request a chat summary line asked Observability to select.
+  const [focus, setFocus] = useState<string | null>(null);
   const { colorMode, setColorMode, saveFailed: colorSaveFailed } = useColorMode();
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const drafted = useMemo(() => Object.keys(drafts).filter((id) => drafts[id]?.trim()), [drafts]);
@@ -500,6 +507,18 @@ export default function DesktopApp() {
           : [],
       ).filter((entry) => Number.isNaN(readFrom) || entry.at >= readFrom)
     : [];
+  const requests = useRequestRows(
+    bridge,
+    session?.nativeSession ? { kind: 'session', id: session.id } : null,
+    session?.provider ?? 'claude',
+    // A run ended or a request appeared; not the 2-second timeline read itself.
+    `${session?.runs.filter((run) => !pending(run)).length ?? 0}:${nativeTimeline.messages.filter((message) => message.role === 'user').length}`,
+  );
+  const openRequest = (id: string) => {
+    navigation.current++;
+    setFocus(id);
+    setView('observability');
+  };
   const limit = (session && limits[session.id]) || 40;
   const shown = entries.slice(-limit);
   const memorySession = historySession
@@ -961,22 +980,47 @@ export default function DesktopApp() {
               </Small>
             </VStack>
           )}
-          {shown.map((entry) => {
-            if (entry.kind === 'native')
-              return (
-                <HistoryMessageView
-                  key={`native:${entry.message.id}`}
-                  message={entry.message}
-                  provider={session.provider}
-                  origin={
-                    entry.message.entrypoint === 'cli'
-                      ? t('터미널에서', 'From the terminal')
-                      : t('CLI 기록에서', 'From the CLI record')
-                  }
-                />
+          {shown.map((entry, index) => {
+            if (entry.kind === 'native') {
+              // Under the last message of an answer, the line for the request it answers.
+              const askedId = answeredRequest(
+                shown.map((item) => (item.kind === 'native' ? item.message : null)),
+                index,
               );
+              const asked = askedId ? (requests?.message(askedId) ?? null) : null;
+              return (
+                <VStack gap={2} key={`native:${entry.message.id}`}>
+                  <HistoryMessageView
+                    message={entry.message}
+                    provider={session.provider}
+                    origin={
+                      entry.message.entrypoint === 'cli'
+                        ? t('터미널에서', 'From the terminal')
+                        : t('CLI 기록에서', 'From the CLI record')
+                    }
+                  />
+                  {askedId && requests && (asked || requests.failure !== 'none') && (
+                    <RequestSummaryLine
+                      row={asked}
+                      isRunning={false}
+                      hasUsage={requests.hasUsage}
+                      failure={requests.failure}
+                      locale={locale}
+                      t={t}
+                      onOpen={() => openRequest(asked?.id ?? 'latest')}
+                    />
+                  )}
+                </VStack>
+              );
+            }
             const { run } = entry;
-            const index = session.runs.indexOf(run);
+            const runIndex = session.runs.indexOf(run);
+            // Only this conversation's own runs: a review runs in a conversation of its own.
+            const isOwn = run.role === 'implement' && run.provider === session.provider;
+            const answered = isOwn
+              ? (requests?.run((run.observations ?? []).flatMap((item) => item.nativeId ?? [])) ??
+                null)
+              : null;
             const message = session.messages.find((item) => item.runId === run.id);
             return (
               <VStack gap={5} key={run.id}>
@@ -1005,20 +1049,31 @@ export default function DesktopApp() {
                     !activeRun &&
                     !busy &&
                     run.status === 'failed' &&
-                    index === session.runs.length - 1 &&
+                    runIndex === session.runs.length - 1 &&
                     message?.uiAction !== undefined
                   }
                   canSend={
                     !activeRun &&
                     !busy &&
                     run.status === 'completed' &&
-                    index === session.runs.length - 1
+                    runIndex === session.runs.length - 1
                   }
                   newerWork={
                     run.role === 'review' &&
-                    session.runs.slice(index + 1).some((later) => later.role === 'implement')
+                    session.runs.slice(runIndex + 1).some((later) => later.role === 'implement')
                   }
                 />
+                {requests && isOwn && (answered || pending(run) || requests.failure !== 'none') && (
+                  <RequestSummaryLine
+                    row={answered}
+                    isRunning={pending(run)}
+                    hasUsage={requests.hasUsage}
+                    failure={requests.failure}
+                    locale={locale}
+                    t={t}
+                    onOpen={() => openRequest(answered?.id ?? 'latest')}
+                  />
+                )}
               </VStack>
             );
           })}
@@ -1123,6 +1178,7 @@ export default function DesktopApp() {
                         next === 'memory'
                       ) {
                         if (next !== view) navigation.current++;
+                        setFocus(null);
                         setView(next);
                       }
                     }}
@@ -1233,6 +1289,7 @@ export default function DesktopApp() {
                     onResume={() => {
                       void resumeHistory(historySession);
                     }}
+                    onOpenRequest={openRequest}
                   />
                 ) : historySession &&
                   bridge &&
@@ -1246,13 +1303,19 @@ export default function DesktopApp() {
                     }}
                     bridge={bridge}
                     view={view}
+                    initialRequest={focus ?? 'latest'}
                   />
                 ) : !session || view === 'chat' ? (
                   chat
                 ) : view === 'artifacts' && bridge ? (
                   <ArtifactViewer key={session.id} session={session} bridge={bridge} />
                 ) : view === 'observability' && bridge ? (
-                  <SessionObservation key={session.id} session={session} bridge={bridge} />
+                  <SessionObservation
+                    key={session.id}
+                    session={session}
+                    bridge={bridge}
+                    focus={focus}
+                  />
                 ) : (
                   welcome
                 )}

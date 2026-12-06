@@ -3,7 +3,6 @@ import { VStack, HStack } from '@astryxdesign/core/Stack';
 import { Heading } from '@astryxdesign/core/Heading';
 import { Text } from '@astryxdesign/core/Text';
 import { TextInput } from '@astryxdesign/core/TextInput';
-import { Selector } from '@astryxdesign/core/Selector';
 import { Button } from '@astryxdesign/core/Button';
 import type { DesktopBridge, Run, Session } from '../contracts/desktop.js';
 import { useLocale } from './locale.js';
@@ -25,13 +24,19 @@ import {
 const border = 'var(--color-border)';
 const activeStatuses = ['running', 'waiting', 'stopping'];
 
-export function LiveObservation({ session, bridge }: { session: Session; bridge: DesktopBridge }) {
+export function LiveObservation({
+  session,
+  bridge,
+  runId,
+}: {
+  session: Session;
+  bridge: DesktopBridge;
+  runId: string;
+}) {
   const { t, locale } = useLocale();
   const [query, setQuery] = useState('');
-  const [provider, setProvider] = useState('all');
   const [attention, setAttention] = useState(false);
   const [selected, setSelected] = useState('');
-  const [scope, setScope] = useState('latest');
   const [actionError, setActionError] = useState({ runId: '', message: '' });
   const found = textSearch(query, locale);
   const statusLabel = laneStatusLabel(t);
@@ -80,20 +85,11 @@ export function LiveObservation({ session, bridge }: { session: Session; bridge:
   const runTitle = (run: Run) =>
     session.messages.find((message) => message.runId === run.id)?.text.slice(0, 100) ??
     (run.role === 'review' ? t('산출물 검토', 'Artifact review') : session.title);
-  const runs = session.runs.filter((run) => provider === 'all' || run.provider === provider);
-  const newest = runs.at(-1)?.id ?? 'all';
-  // A chosen run hidden by the Agent filter falls back to following the latest visible run.
-  const following =
-    scope === 'latest' || (scope !== 'all' && !runs.some((run) => run.id === scope));
-  const activeRun = following ? newest : scope;
+  const runs = session.runs.filter((run) => run.id === runId);
   const items = liveLaneItems(runs, session.messages);
-  const pending = session.runs.find(
-    (run) => run.interaction && activeRun !== 'all' && run.id !== activeRun,
-  );
   const spans = new Map<string, ObservedSpan>(
     runs.flatMap((run) => observedSpans(run).map((span) => [`${run.id}/${span.id}`, span])),
   );
-  const scoped = activeRun === 'all' ? items : items.filter((item) => item.scope === activeRun);
   const titleOf = (id: string) => {
     const run = runs.find((item) => item.id === id);
     return run ? runTitle(run) : '';
@@ -101,8 +97,8 @@ export function LiveObservation({ session, bridge }: { session: Session; bridge:
   const matches = (item: LaneItem) =>
     (!attention || item.status === 'failed' || item.status === 'waiting') &&
     found(item.label, item.detail, item.id, item.lane, titleOf(item.scope));
-  const current = currentItem(scoped, selected, matches);
-  const selectedRun = session.runs.find((run) => run.id === (current?.scope ?? activeRun));
+  const current = currentItem(items, selected, matches);
+  const selectedRun = runs.at(0);
   const selection = current ? spans.get(current.id) : undefined;
   const itemLabel = (item: LaneItem) => {
     const span = spans.get(item.id);
@@ -129,58 +125,14 @@ export function LiveObservation({ session, bridge }: { session: Session; bridge:
   };
   return (
     <VStack gap={4}>
-      <HStack gap={3} hAlign="between" wrap="wrap" vAlign="center">
-        <VStack gap={1}>
-          <Heading level={2}>{t('주체별 타임라인', 'Swimlane timeline')}</Heading>
-          <Text>{session.title}</Text>
-        </VStack>
+      <VStack gap={1}>
+        <Heading level={3}>{t('주체별 타임라인', 'Swimlane timeline')}</Heading>
         <Text type="supporting">
-          {t('저장된 실행 이벤트 · 실제 연결', 'Persisted execution events · Live connection')}
+          {t('Brash가 받은 실행 이벤트', 'Execution events Brash received')}
         </Text>
-      </HStack>
+      </VStack>
       <HStack gap={3} wrap="wrap" vAlign="end">
-        <Selector
-          label={t('범위', 'Range')}
-          value={following && runs.length ? 'latest' : activeRun}
-          width="min(22rem, 100%)"
-          options={[
-            ...(runs.length
-              ? [
-                  {
-                    value: 'latest',
-                    label: `${t('최신 실행 따라가기', 'Follow latest run')} · ${titleOf(newest).slice(0, 40)}`,
-                  },
-                ]
-              : []),
-            ...runs
-              .slice()
-              .reverse()
-              .map((run) => ({
-                value: run.id,
-                label: `${t('실행', 'Run')} · ${runTitle(run).slice(0, 40)}`,
-              })),
-            { value: 'all', label: t('전체 실행', 'All runs') },
-          ]}
-          onChange={(value) => {
-            if (value) setScope(value);
-            setSelected('');
-          }}
-        />
-        <TextInput
-          label={t('이 대화의 실행 검색', 'Search runs in this conversation')}
-          value={query}
-          onChange={setQuery}
-        />
-        <Selector
-          label={t('에이전트', 'Agent')}
-          value={provider}
-          onChange={(value) => setProvider(value ?? 'all')}
-          options={[
-            { value: 'all', label: t('전체', 'All') },
-            { value: 'claude', label: 'Claude' },
-            { value: 'codex', label: 'Codex' },
-          ]}
-        />
+        <TextInput label={t('이 실행 검색', 'Search this run')} value={query} onChange={setQuery} />
         <Button
           label={
             attention ? t('전체 상태', 'All states') : t('실패·응답 대기만', 'Failures & waiting')
@@ -193,45 +145,16 @@ export function LiveObservation({ session, bridge }: { session: Session; bridge:
           label={t('필터 초기화', 'Clear filters')}
           onClick={() => {
             setQuery('');
-            setProvider('all');
             setAttention(false);
-            setScope('latest');
           }}
         />
       </HStack>
-      {!session.runs.length && (
-        <Text>
-          {t(
-            '아직 실행 기록이 없습니다. 대화에서 요청을 보내면 여기에 기록됩니다.',
-            'No runs yet. Send a request in the conversation to record execution here.',
-          )}
-        </Text>
-      )}
-      {pending && (
-        <HStack gap={2} wrap="wrap" vAlign="center">
-          <Text role="status">
-            {t(
-              `다른 실행이 사용자 응답을 기다립니다 · ${runTitle(pending).slice(0, 40)}`,
-              `Another run is waiting for you · ${runTitle(pending).slice(0, 40)}`,
-            )}
-          </Text>
-          <Button
-            size="sm"
-            label={t('그 실행 보기', 'Show that run')}
-            onClick={() => {
-              setProvider('all');
-              setScope(pending.id);
-              setSelected('');
-            }}
-          />
-        </HStack>
-      )}
       <HStack gap={4} wrap="wrap" vAlign="start">
         <VStack gap={3} style={{ flex: '1 1 calc(var(--spacing-10) * 14)', minWidth: 0 }}>
           {runs.length > 0 && (
             <Swimlane
-              scope={`${session.id}:${activeRun}`}
-              items={scoped}
+              scope={`${session.id}:${runId}`}
+              items={items}
               matches={matches}
               selected={current?.id ?? ''}
               onSelect={setSelected}

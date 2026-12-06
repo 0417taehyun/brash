@@ -1,4 +1,5 @@
 import type { Locale } from './locale.js';
+import { compactedLabel } from '../contracts/history-evidence.js';
 import { afterNoticeLabel } from './swimlane-model.js';
 import type { LaneItem, LaneKind, LaneStatus } from './swimlane-model.js';
 
@@ -31,7 +32,9 @@ export const providerName = (id: string, fallback: string) =>
   id === 'claude' ? 'Claude' : id === 'codex' ? 'Codex' : fallback;
 
 export const requestLabel = (t: Translate, item: LaneItem) =>
-  item.detail.split('\n')[0]?.slice(0, 40) || t('사용자 요청', 'User request');
+  item.label === compactedLabel
+    ? t('압축 후 이어짐', 'Continued after compaction')
+    : item.detail.split('\n')[0]?.slice(0, 40) || t('사용자 요청', 'User request');
 
 /** A derived span in history: a request's response, or the work after a background task's notice. */
 export const derivedSpan = (t: Translate, item: LaneItem) =>
