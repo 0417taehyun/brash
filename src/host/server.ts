@@ -11,6 +11,7 @@ import type { ProviderRunner } from '../application/provider.js';
 import { MemoryStore } from '../adapters/memory-store.js';
 import { hostPaths, liveLockProcessId } from '../adapters/host-client.js';
 import { heldByEarlierServer } from '../adapters/open-elsewhere.js';
+import { checkCodexCompatibility } from '../adapters/compatibility.js';
 import { claudeProcesses } from '../adapters/providers/claude.js';
 import { parseHandoffBrief, parseHandoffSource } from '../contracts/handoff.js';
 import { parseMemorySave } from '../contracts/memory.js';
@@ -127,6 +128,17 @@ export async function startHost(options: HostOptions): Promise<Host | null> {
       options.discoverProviders,
     );
     await service.initialize();
+    const checkCodex = () => {
+      const codex = service.providers.find((item) => item.id === 'codex')?.executable;
+      if (codex)
+        void checkCodexCompatibility(codex, options.dataDir).then(
+          (compatibility) => {
+            if (compatibility) service.showCodexCompatibility(compatibility);
+          },
+          () => {},
+        );
+    };
+    checkCodex();
     const status = (): HostStatus => ({
       protocol: hostProtocol,
       busy: {
@@ -321,6 +333,7 @@ export async function startHost(options: HostOptions): Promise<Host | null> {
           busy: status().busy,
           state: same ? service.snapshot() : null,
         });
+        if (same) checkCodex();
       });
       socket.on('error', () => {});
       socket.on('close', () => {

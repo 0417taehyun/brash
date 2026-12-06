@@ -90,6 +90,10 @@ Codex conversations are shared instead. The Codex terminal UI keeps its threads 
 
 Viewer and Observability work on history before any resume. For Claude, the registered native JSONL file may supply evidence the SDK's compacted transcript omits, including precompacted records and branches; the screen does not label this. HTML references are resolved within the session's workspace or their explicit local paths, never by scanning folders.
 
+## CLI compatibility
+
+`contracts/compatibility.ts` lists what Brash needs from each CLI (Codex App Server methods, notifications, server requests and history item types; the Claude flags the Agent SDK passes that `claude --help` shows), each with the feature it serves; the Codex request functions take only its method names. `tests/fixtures/compat/` keeps the names each supported version has, and `npm run compat` checks the installed CLIs (or `--codex`/`--claude <version>` through `npx`), writes a snapshot for a new version and counts unseen history kinds in the latest five conversations; `.github/workflows/compat.yml` runs it daily against the latest CLIs and opens, comments on or closes `CLI 호환 실패: <provider> <version>` issues. When the host starts and each time an app joins, it checks a new Codex version's schema in the background (5 s limit, `compat.json` in `<userData>`) and a Codex conversation's composer names the missing features; a failed check says nothing. A Provider run's error names the Provider version and, for a known shape, the feature. History rows of a kind Brash does not know become `unknown` events: all counted in Observability (the latest 200 listed, apart from the 10,000 other events), never in the transcript or response times.
+
 ## Composer
 
 Model and skill catalogs come from the installed CLIs' metadata APIs and start no turn. Send validates model and effort against discovered options and resolves an opaque skill ID in the owning Provider and workspace; runs record what was requested. Claude skills use native slash dispatch under the user's settings, and a typed `/name` that is not in the list is sent to Claude Code as typed, which rejects names it does not know; Codex receives a typed skill input for a listed name and plain text otherwise. The composer offers Claude's permission modes (`default`, `acceptEdits`, `plan`, `bypassPermissions`) per conversation, with a written warning for `bypassPermissions`; Codex has no mode control. A listed skill is not proof of entitlement or compatibility.
@@ -121,13 +125,14 @@ Brash uses your existing CLI login and never asks for API keys. Reading history 
 | App conversations, runs, bindings and observations | `sessions.json` in `<userData>/local/` (`~/Library/Application Support/Brash/local/`)                                                                        |
 | Run start, end and answer log                      | `<session id>.jsonl` next to it                                                                                                                              |
 | Memory entries                                     | `memory.json` next to it                                                                                                                                     |
+| Codex compatibility check (version, missing names) | `compat.json` in `<userData>`                                                                                                                                |
+| Background server socket, token and lock           | `host/` in `<userData>`; a new token at each server start, and the cause when it fails to start                                                              |
 | Demo data                                          | `~/.brash-demo/local/` for `npm run desktop:demo`; `BRASH_DATA_DIR` overrides `<userData>`                                                                   |
 | Review snapshots                                   | `local/snapshots/`; attachments are copied into the workspace's `attachments/`. Workspaces made by the removed demo button may remain in `local/workspaces/` |
 | Colour mode and language                           | renderer `localStorage`: `brash.ui.colorMode`, `brash.ui.languagePreference` (older `brash.ui.locale`)                                                       |
 | Original Claude Code and Codex history             | stays with each CLI; Brash only reads it                                                                                                                     |
 
 Everything is plain text on this machine. Provider output, paths and tool arguments may contain private data; there is no production logging.
-| Background server socket, token and lock | `host/` in `<userData>`; a new token at each server start, and the cause when it fails to start |
 
 ## Limitations
 

@@ -26,6 +26,7 @@ export const laneTitle = (t: Translate, who: string, agent: string, kind: LaneKi
     skill: `${who} · ${t('스킬', 'Skills')}`,
     tool: `${who} · ${t('도구', 'Tools')}`,
     host: t('호스트', 'Host'),
+    unknown: t('처음 보는 기록', 'Unseen records'),
   })[kind];
 
 export const providerName = (id: string, fallback: string) =>

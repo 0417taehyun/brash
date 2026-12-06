@@ -3,8 +3,9 @@ import { homedir } from 'node:os';
 import { discoverProviders } from './executables.js';
 import { spawnGroup, closeGroup } from './providers/process.js';
 import { isRecord } from '../contracts/desktop.js';
+import type { CodexMethod } from '../contracts/compatibility.js';
 
-export type HistoryMethod = 'thread/list' | 'thread/items/list';
+export type HistoryMethod = Extract<CodexMethod, 'thread/list' | 'thread/items/list'>;
 type Command = { executable: string; args: string[]; cwd: string };
 async function installedCommand(): Promise<Command> {
   const info = (await discoverProviders()).find((item) => item.id === 'codex');
@@ -102,7 +103,7 @@ export function createCodexHistorySource(command: () => Promise<Command> = insta
       child.once('error', (error) => fail(error));
       child.stdin.on('error', (error) => fail(error));
       child.once('exit', () => fail(new Error('Codex가 기록 응답 전에 종료되었습니다.')));
-      const call = (name: string, value: Record<string, unknown>): Promise<unknown> =>
+      const call = (name: CodexMethod, value: Record<string, unknown>): Promise<unknown> =>
         new Promise((resolve, reject) => {
           if (failure) {
             reject(failure);

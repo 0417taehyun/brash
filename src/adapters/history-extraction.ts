@@ -1,3 +1,4 @@
+import { knownClaudeRowTypes, knownCodexItemTypes } from '../contracts/compatibility.js';
 import { compactedLabel, taskNoticeDetail, usageLimits } from '../contracts/history-evidence.js';
 import type {
   HistoryDocumentReference,
@@ -301,13 +302,29 @@ export function extractHistoryEvidence(
   const calls = new Map<string, ModelCall>();
   let request: HistoryEvent | null = null;
   let opener: string | null = null;
-  for (const raw of rows) {
+  for (const [index, raw] of rows.entries()) {
     if (!record(raw)) continue;
     const row = provider === 'codex' && record(raw.item) ? raw.item : raw;
     const messageId = string(provider === 'claude' ? row.uuid : row.id);
-    if (!messageId) continue;
     const nativeAt = time(row.timestamp ?? raw.timestamp ?? raw.startedAtMs);
     const parentId = string(row.parent_tool_use_id ?? raw.turnId) || null;
+    const type = string(row.type);
+    if (!(provider === 'claude' ? knownClaudeRowTypes : knownCodexItemTypes).has(type)) {
+      events.push({
+        id: `unknown:${messageId || index}`,
+        nativeId: null,
+        parentId,
+        messageId: messageId || `row:${index}`,
+        kind: 'unknown',
+        label: type.slice(0, 200),
+        phase: 'unknown',
+        nativeAt,
+        endedAt: null,
+        detail: '',
+      });
+      continue;
+    }
+    if (!messageId) continue;
     const base = { nativeAt, endedAt: null, parentId, messageId, detail: '' };
     if (provider === 'claude') {
       if (row.isSidechain === true) continue;
@@ -405,7 +422,6 @@ export function extractHistoryEvidence(
         }
       }
     } else {
-      const type = string(row.type);
       if (type === 'agentMessage') {
         addDocs(row.text, messageId);
         continue;
@@ -502,15 +518,25 @@ export function extractHistoryEvidence(
       256,
     ),
     // Past the limit, keep the latest events: the recent end of a long conversation matters most.
-    events: events.slice(-10000),
+    events: latestEvents(events),
+    unseen: events.filter((event) => event.kind === 'unknown').length,
     notices: [
-      ...(events.length > 10000 ? ['history-event-limit'] : []),
+      ...(events.filter((event) => event.kind !== 'unknown').length > 10000
+        ? ['history-event-limit']
+        : []),
       ...(limited ? ['history-usage-limit'] : []),
       ...(new Set(documents.map((document) => document.path)).size > 256
         ? ['history-document-limit']
         : []),
     ],
   };
+}
+export function latestEvents(events: readonly HistoryEvent[]): HistoryEvent[] {
+  const kept = new Set([
+    ...events.filter((event) => event.kind !== 'unknown').slice(-10000),
+    ...events.filter((event) => event.kind === 'unknown').slice(-200),
+  ]);
+  return events.filter((event) => kept.has(event));
 }
 export function mergeHistoryEvents(events: readonly HistoryEvent[]): HistoryEvent[] {
   const result: HistoryEvent[] = [];

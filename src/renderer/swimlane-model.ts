@@ -5,7 +5,7 @@ import { observedSpans } from './live-observation-model.js';
 
 export type LaneStatus =
   'completed' | 'failed' | 'cancelled' | 'running' | 'waiting' | 'requested' | 'unknown';
-export type LaneKind = 'user' | 'wait' | 'agent' | 'skill' | 'tool' | 'host';
+export type LaneKind = 'user' | 'wait' | 'agent' | 'skill' | 'tool' | 'host' | 'unknown';
 export type LaneItem = {
   id: string;
   scope: string;
@@ -31,7 +31,15 @@ export type LaneLayout = {
   lanes: { key: string; kind: LaneKind; rows: number; items: PlacedItem[] }[];
 };
 
-const rank: Record<LaneKind, number> = { user: 0, wait: 1, agent: 2, skill: 3, tool: 4, host: 5 };
+const rank: Record<LaneKind, number> = {
+  user: 0,
+  wait: 1,
+  agent: 2,
+  skill: 3,
+  tool: 4,
+  host: 5,
+  unknown: 6,
+};
 const ms = (value: string | null) => {
   const parsed = value === null ? NaN : Date.parse(value);
   return Number.isFinite(parsed) ? parsed : null;
@@ -115,7 +123,7 @@ export function historyLaneItems(
       const after = derived(`after:${event.id}`, afterNoticeLabel, start);
       spans.push({ span: after, work: [], opener: event.id });
       items.push(after);
-    } else spans.at(-1)?.work.push(item);
+    } else if (event.kind !== 'unknown') spans.at(-1)?.work.push(item);
   }
   for (const { span, work, opener } of spans) {
     const times = [

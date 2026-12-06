@@ -125,6 +125,7 @@ export function createHistoryEvidenceService(reader: HistoryReader) {
       notices,
       complete: !notices.some((notice) => /limit|unavailable/.test(notice)),
       ...(page.usage ? { usage: page.usage } : {}),
+      ...(page.unseen ? { unseen: page.unseen } : {}),
     };
   };
   const inspect = async (provider: HistoryProvider, id: string): Promise<HistoryEvidence> => {
@@ -153,6 +154,7 @@ export function createHistoryEvidenceService(reader: HistoryReader) {
         events: native?.events ?? [],
         notices: native?.notices ?? [],
         ...(native?.usage ? { usage: native.usage } : {}),
+        ...(native?.unseen ? { unseen: native.unseen } : {}),
       };
       return collect(`app:${session.id}`, session.workspacePath, page);
     },

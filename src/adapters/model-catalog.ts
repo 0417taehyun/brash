@@ -6,6 +6,7 @@ import type { Provider } from '../contracts/desktop.js';
 import { isRecord, requireString } from '../contracts/desktop.js';
 import type { ModelOption } from '../contracts/composer.js';
 import { spawnGroup, closeGroup } from './providers/process.js';
+import type { CodexMethod } from '../contracts/compatibility.js';
 
 type Stop = () => Promise<void>;
 type Register = (stop: Stop) => () => void;
@@ -215,10 +216,7 @@ async function loadCodex(
       fail(new Error('Codex 모델 조회 JSON 형식이 올바르지 않습니다.'));
     }
   });
-  const call = (
-    method: 'initialize' | 'model/list',
-    params: Record<string, unknown>,
-  ): Promise<unknown> =>
+  const call = (method: CodexMethod, params: Record<string, unknown>): Promise<unknown> =>
     new Promise((resolve, reject) => {
       if (failure) {
         reject(failure);

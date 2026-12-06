@@ -1,0 +1,25 @@
+{
+  "provider": "claude",
+  "version": "2.1.337",
+  "names": {
+    "flag": [
+      "--output-format",
+      "--input-format",
+      "--verbose",
+      "--model",
+      "--effort",
+      "--resume",
+      "--permission-mode",
+      "--allow-dangerously-skip-permissions",
+      "--permission-prompt-tool",
+      "--permission-prompts",
+      "--include-partial-messages",
+      "--setting-sources",
+      "--strict-mcp-config",
+      "--tools",
+      "--no-session-persistence",
+      "--safe-mode",
+      "--disable-slash-commands"
+    ]
+  }
+}

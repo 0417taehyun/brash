@@ -12,6 +12,8 @@ import type {
   HistoryTranscript,
 } from './history.js';
 import type { A2uiReference } from './a2ui.js';
+import { parseCodexCompatibility } from './compatibility.js';
+import type { CodexCompatibility } from './compatibility.js';
 export type Provider = 'claude' | 'codex';
 export type Attachment = {
   id: string;
@@ -109,6 +111,7 @@ export type DesktopState = {
   sessions: Session[];
   providers: { id: Provider; available: boolean; executable: string | null }[];
   storagePath: string;
+  codexCompatibility?: CodexCompatibility;
 };
 export type ArtifactContent = {
   kind: Artifact['kind'];
@@ -401,7 +404,14 @@ export function parseState(value: unknown): DesktopState {
       throw new Error('Invalid provider state');
     return { id: requireProvider(p.id), available: p.available, executable: p.executable };
   });
-  return { sessions: value.sessions, storagePath: value.storagePath, providers };
+  return {
+    sessions: value.sessions,
+    storagePath: value.storagePath,
+    providers,
+    ...(value.codexCompatibility === undefined
+      ? {}
+      : { codexCompatibility: parseCodexCompatibility(value.codexCompatibility) }),
+  };
 }
 export function parseArtifactContent(value: unknown): ArtifactContent {
   if (!isRecord(value) || !string(value.content) || !string(value.version) || !string(value.name))

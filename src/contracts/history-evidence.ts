@@ -5,7 +5,7 @@ export type HistoryEvent = {
   parentId: string | null;
   messageId: string;
   /** `host`: a message another session or agent sent, which is neither a request nor a tool. */
-  kind: 'tool' | 'skill' | 'message' | 'host';
+  kind: 'tool' | 'skill' | 'message' | 'host' | 'unknown';
   label: string;
   phase: 'requested' | 'completed' | 'failed' | 'cancelled' | 'unknown';
   nativeAt: string | null;
@@ -61,6 +61,7 @@ export type HistoryEvidencePage = {
   events: HistoryEvent[];
   notices: string[];
   usage?: HistoryUsage;
+  unseen?: number;
 };
 export type HistoryDocument = HistoryDocumentReference & {
   id: string;
@@ -74,6 +75,7 @@ export type HistoryEvidence = {
   notices: string[];
   complete: boolean;
   usage?: HistoryUsage;
+  unseen?: number;
 };
 function record(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -191,7 +193,13 @@ export function parseHistoryEvidencePage(value: unknown): HistoryEvidencePage {
     )
       throw new Error('Invalid history event');
     const { kind, phase, nativeAt, endedAt } = item;
-    if (kind !== 'tool' && kind !== 'skill' && kind !== 'message' && kind !== 'host')
+    if (
+      kind !== 'tool' &&
+      kind !== 'skill' &&
+      kind !== 'message' &&
+      kind !== 'host' &&
+      kind !== 'unknown'
+    )
       throw new Error('Invalid history event kind');
     if (
       phase !== 'requested' &&
@@ -226,6 +234,7 @@ export function parseHistoryEvidencePage(value: unknown): HistoryEvidencePage {
     events,
     notices: value.notices,
     ...(value.usage === undefined ? {} : { usage: usage(value.usage) }),
+    ...(count(value.unseen) ? { unseen: value.unseen } : {}),
   };
 }
 export function parseHistoryEvidence(value: unknown): HistoryEvidence {

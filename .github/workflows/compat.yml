@@ -1,0 +1,66 @@
+name: CLI compatibility
+
+on:
+  schedule:
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: compat-${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  compat:
+    name: Latest Claude Code and Codex / macos-latest
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - id: install
+        run: npm i -g @anthropic-ai/claude-code@latest @openai/codex@latest
+      - id: compat
+        run: npm run compat -- --skip-history
+      - name: Open, update or close issues
+        if: ${{ !cancelled() && steps.install.outcome != 'skipped' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INSTALL_OUTCOME: ${{ steps.install.outcome }}
+          COMPAT_OUTCOME: ${{ steps.compat.outcome }}
+          FAILURES: ${{ steps.compat.outputs.failures }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          open_issues() {
+            gh issue list --state open --limit 200 --json number,title --jq "$1"
+          }
+          report() {
+            existing=$(open_issues ".[] | select(.title == \"$1\") | .number" | head -n 1)
+            if [ -n "$existing" ]; then
+              gh issue comment "$existing" --body "다시 실패했습니다: $RUN_URL"
+            else
+              gh issue create --title "$1" --body "실패한 실행: $RUN_URL"
+            fi
+          }
+          if [ "$INSTALL_OUTCOME" = failure ]; then
+            report "CLI 설치 실패"
+            exit 1
+          fi
+          if [ "$COMPAT_OUTCOME" = success ]; then
+            open_issues '.[] | select(.title | startswith("CLI 호환 실패:")) | .number' |
+              while read -r number; do
+                gh issue close "$number" --comment "대조가 통과했습니다: $RUN_URL"
+              done
+            exit 0
+          fi
+          if [ -z "$FAILURES" ]; then FAILURES="확인 중 오류"; fi
+          IFS=',' read -ra items <<< "$FAILURES"
+          for item in "${items[@]}"; do report "CLI 호환 실패: $item"; done
+          exit 1

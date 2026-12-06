@@ -18,6 +18,7 @@
     "check": "npm run format:check && npm run lint && npm run typecheck && npm run architecture && npm test && npm run build && npm run desktop:build && npm run theme:check",
     "astryx": "astryx",
     "preview:export": "node scripts/export-preview.mjs",
+    "compat": "node scripts/compat.mjs",
     "desktop:build": "node scripts/build-desktop.mjs",
     "desktop:start": "npm run desktop:build && node scripts/start-desktop.mjs",
     "desktop:install": "node node_modules/electron/install.js",
