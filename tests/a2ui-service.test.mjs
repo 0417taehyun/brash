@@ -58,7 +58,7 @@ function protocol(components = [{ id: 'root', component: 'Column', children: ['f
   );
 }
 async function settled(service) {
-  for (let i = 0; i < 100; i++) {
+  for (let attempt = 0; attempt < 100; attempt++) {
     if (!service.hasActiveRuns()) {
       await service.close();
       return;
@@ -73,7 +73,7 @@ function configure(service) {
     { id: 'codex', available: true, executable: '/fake/codex' },
   ];
 }
-async function fixture(t, source = protocol(), subsequent) {
+async function fixture(context, source = protocol(), subsequent) {
   const root = await mkdtemp(join(tmpdir(), 'brash-a2ui-service-'));
   const calls = [];
   const runner = async (input) => {
@@ -85,7 +85,7 @@ async function fixture(t, source = protocol(), subsequent) {
   };
   const service = new DesktopService(root, () => {}, runner);
   configure(service);
-  t.after(async () => {
+  context.after(async () => {
     await service.close();
     await rm(root, { recursive: true, force: true });
   });
@@ -109,8 +109,8 @@ async function fixture(t, source = protocol(), subsequent) {
   return { root, service, session, action, calls, runner };
 }
 
-test('only explicit send starts an action; host resolves canonical source and confines provider capabilities', async (t) => {
-  const { service, session, action, calls } = await fixture(t);
+test('only explicit send starts an action; host resolves canonical source and confines provider capabilities', async (context) => {
+  const { service, session, action, calls } = await fixture(context);
   assert.equal(calls.length, 1, 'streamed A2UI must not trigger another Provider run');
   assert.equal(session.messages.length, 1);
   const forged = parseSend({
@@ -137,8 +137,8 @@ test('only explicit send starts an action; host resolves canonical source and co
   assert.doesNotMatch(calls[1].instructions, /FORGED|WRITE FILE NOW/);
 });
 
-test('unknown, cross-session and duplicate action references cannot start a run', async (t) => {
-  const { root, service, session, action, calls } = await fixture(t);
+test('unknown, cross-session and duplicate action references cannot start a run', async (context) => {
+  const { root, service, session, action, calls } = await fixture(context);
   for (const reference of [
     { runId: 'other-run' },
     { surfaceId: 'other-surface' },
@@ -160,8 +160,8 @@ test('unknown, cross-session and duplicate action references cannot start a run'
   assert.equal(calls.length, 2);
 });
 
-test('an action from a reviewer diagram returns to its originating provider', async (t) => {
-  const { service, session, action, calls } = await fixture(t);
+test('an action from a reviewer diagram returns to its originating provider', async (context) => {
+  const { service, session, action, calls } = await fixture(context);
   session.runs[0].provider = 'codex';
   session.runs[0].role = 'review';
   session.runs[0].model = 'source-review-model';
@@ -181,9 +181,9 @@ test('an action from a reviewer diagram returns to its originating provider', as
   assert.equal(session.provider, 'claude', 'diagram followup does not change the project provider');
 });
 
-test('failed or cancelled later runs cannot revive an old diagram action', async (t) => {
+test('failed or cancelled later runs cannot revive an old diagram action', async (context) => {
   for (const status of ['failed', 'cancelled']) {
-    await t.test(status, async (subtest) => {
+    await context.test(status, async (subtest) => {
       const { service, action, calls, session } = await fixture(subtest, protocol(), async () => {
         if (status === 'failed') throw new Error('fixture failure');
         return { status: 'cancelled', text: '' };
@@ -197,8 +197,8 @@ test('failed or cancelled later runs cannot revive an old diagram action', async
   }
 });
 
-test('failed persistence leaves a valid action retryable without a ghost run', async (t) => {
-  const { root, service, session, action, calls } = await fixture(t);
+test('failed persistence leaves a valid action retryable without a ghost run', async (context) => {
+  const { root, service, session, action, calls } = await fixture(context);
   await mkdir(join(root, 'sessions.tmp'));
   try {
     assert.throws(() => service.send(action), /EISDIR/);
@@ -215,8 +215,8 @@ test('failed persistence leaves a valid action retryable without a ghost run', a
   assert.equal(calls[1].readOnly, true);
 });
 
-test('canonical action survives storage and is replayed on a later explicit message', async (t) => {
-  const { root, service, session, action } = await fixture(t);
+test('canonical action survives storage and is replayed on a later explicit message', async (context) => {
+  const { root, service, session, action } = await fixture(context);
   service.send(action);
   await settled(service);
   const canonical = session.messages[1].uiAction;
@@ -240,12 +240,12 @@ test('canonical action survives storage and is replayed on a later explicit mess
   assert.equal(calls[0].readOnly, false, 'later plain user request has independent capabilities');
 });
 
-test('malformed or incomplete source protocol cannot supply an action', async (t) => {
+test('malformed or incomplete source protocol cannot supply an action', async (context) => {
   for (const source of [
     protocol().replace('explain_node', 'constructor'),
     protocol().slice(0, -3),
   ]) {
-    await t.test('invalid source', async (subtest) => {
+    await context.test('invalid source', async (subtest) => {
       const { service, action, calls } = await fixture(subtest, source);
       assert.throws(() => service.send(action));
       assert.equal(calls.length, 1);
@@ -253,16 +253,16 @@ test('malformed or incomplete source protocol cannot supply an action', async (t
   }
 });
 
-test('a component not reachable from the visible root cannot supply a host action', async (t) => {
+test('a component not reachable from the visible root cannot supply a host action', async (context) => {
   const source = protocol([{ id: 'root', component: 'Text', text: 'Visible content only' }, graph]);
-  const { service, action, calls } = await fixture(t, source);
+  const { service, action, calls } = await fixture(context, source);
   assert.throws(() => service.send(action));
   assert.equal(calls.length, 1);
 });
 
-test('explicit retry repeats only the latest failed canonical action with no attached files', async (t) => {
+test('explicit retry repeats only the latest failed canonical action with no attached files', async (context) => {
   let attempts = 0;
-  const { service, session, action, calls } = await fixture(t, protocol(), async () => {
+  const { service, session, action, calls } = await fixture(context, protocol(), async () => {
     if (++attempts === 1) throw new Error('transient failure');
     return { status: 'completed', text: 'retried explanation' };
   });
@@ -306,8 +306,8 @@ test('explicit retry repeats only the latest failed canonical action with no att
   assert.throws(() => service.send(retry));
 });
 
-test('retry cannot execute completed, plaintext or arbitrary runs', async (t) => {
-  const { service, session, action, calls } = await fixture(t, protocol(), async () => {
+test('retry cannot execute completed, plaintext or arbitrary runs', async (context) => {
+  const { service, session, action, calls } = await fixture(context, protocol(), async () => {
     throw new Error('plain text failed');
   });
   const retry = { sessionId: action.sessionId, text: 'retry', attachmentIds: [] };
@@ -320,9 +320,9 @@ test('retry cannot execute completed, plaintext or arbitrary runs', async (t) =>
   assert.equal(calls.length, 2);
 });
 
-test('failed retry persistence preserves the failed action and allows another explicit retry', async (t) => {
+test('failed retry persistence preserves the failed action and allows another explicit retry', async (context) => {
   let attempts = 0;
-  const { root, service, session, action, calls } = await fixture(t, protocol(), async () => {
+  const { root, service, session, action, calls } = await fixture(context, protocol(), async () => {
     if (++attempts === 1) throw new Error('temporary failure');
     return { status: 'completed', text: 'retried' };
   });

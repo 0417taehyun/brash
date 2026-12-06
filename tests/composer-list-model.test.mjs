@@ -7,9 +7,9 @@ import { pathToFileURL } from 'node:url';
 import { build } from 'esbuild';
 
 test('composer list keys continue, nest, outdent and end Markdown lists', async () => {
-  const dir = await mkdtemp(path.join(tmpdir(), 'brash-composer-list-'));
+  const directory = await mkdtemp(path.join(tmpdir(), 'brash-composer-list-'));
   try {
-    const output = path.join(dir, 'model.mjs');
+    const output = path.join(directory, 'model.mjs');
     await build({
       entryPoints: ['src/renderer/composer-list-model.ts'],
       bundle: true,
@@ -18,14 +18,14 @@ test('composer list keys continue, nest, outdent and end Markdown lists', async 
       outfile: output,
     });
     const { listEdit } = await import(pathToFileURL(output).href);
-    // `|` marks the caret; returns the draft with the caret after the key, or null.
+    const caretMarker = '|';
     const press = (draft, key) => {
-      const caret = draft.indexOf('|');
-      const value = draft.replace('|', '');
+      const caret = draft.indexOf(caretMarker);
+      const value = draft.replace(caretMarker, '');
       const edit = listEdit(value, caret, key);
       if (!edit) return null;
       const next = value.slice(0, edit.start) + edit.text + value.slice(edit.end);
-      return `${next.slice(0, edit.caret)}|${next.slice(edit.caret)}`;
+      return `${next.slice(0, edit.caret)}${caretMarker}${next.slice(edit.caret)}`;
     };
 
     assert.equal(press('- a|', 'newline'), '- a\n- |');
@@ -48,6 +48,6 @@ test('composer list keys continue, nest, outdent and end Markdown lists', async 
     assert.equal(press('- a\n- |', 'newline'), '- a\n|', 'empty item ends the list');
     assert.equal(press('- a\n  - |', 'newline'), '- a\n- |', 'nested empty item outdents first');
   } finally {
-    await rm(dir, { recursive: true, force: true });
+    await rm(directory, { recursive: true, force: true });
   }
 });

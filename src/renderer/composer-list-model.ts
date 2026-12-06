@@ -1,4 +1,3 @@
-/** Replace `value[start, end)` with `text`, then put the caret at `caret`. */
 export interface ComposerEdit {
   start: number;
   end: number;
@@ -6,14 +5,11 @@ export interface ComposerEdit {
   caret: number;
 }
 
-/** The composer keys that act on a Markdown list line: Shift+Enter, Tab and Shift+Tab. */
 export type ListKey = 'newline' | 'indent' | 'outdent';
 
 interface ListItem {
   indent: number;
-  /** Length of the indentation, the marker and the space after it. */
   prefix: number;
-  /** The bullet, or the `.` or `)` after an ordered item's number. */
   mark: string;
   number: number | undefined;
 }
@@ -34,11 +30,6 @@ function prefixText(indent: number, item: ListItem, number: number | undefined):
   return `${' '.repeat(indent)}${number ?? ''}${item.mark} `;
 }
 
-/**
- * How a list key changes the draft at a collapsed caret, or null to leave the key alone.
- * The newline key continues the list, or ends it on an item with only its marker; Tab nests
- * an item under the one above it by that item's marker width, so CommonMark nests it.
- */
 export function listEdit(value: string, caret: number, key: ListKey): ComposerEdit | null {
   const lineStart = value.slice(0, caret).lastIndexOf('\n') + 1;
   const newline = value.indexOf('\n', caret);
@@ -84,7 +75,6 @@ export function listEdit(value: string, caret: number, key: ListKey): ComposerEd
     }
     case 'indent': {
       const sibling = above((other) => other.indent <= item.indent);
-      // Nothing to nest under: Tab keeps moving focus, so the keyboard is never trapped.
       if (!sibling || sibling.indent < item.indent) return null;
       return replacePrefix(sibling.prefix, item.number === undefined ? undefined : 1);
     }

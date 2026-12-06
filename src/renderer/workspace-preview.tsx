@@ -1,4 +1,3 @@
-// Adapted from Astryx shell-side-nav template. Synthetic workspace only: no IPC or Provider calls.
 import { useState } from 'react';
 import '@astryxdesign/core/reset.css';
 import '@astryxdesign/core/astryx.css';
@@ -35,7 +34,7 @@ import {
   SunIcon,
 } from '@heroicons/react/24/outline';
 import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
-import { useLocale } from './locale.js';
+import { t, useLocale } from './locale.js';
 import { LanguageSettingsPreview } from './language-settings-preview.js';
 import { productShortName } from './product.js';
 
@@ -131,7 +130,7 @@ const symbols: Record<WorkState, string> = {
 const border = 'var(--color-border)';
 
 export default function WorkspacePreview() {
-  const { locale, t } = useLocale();
+  const { locale } = useLocale();
   const [sessions, setSessions] = useState(initialSessions);
   const [groups, setGroups] = useState(initialGroups);
   const [activeId, setActiveId] = useState('login');

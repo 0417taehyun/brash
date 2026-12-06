@@ -33,11 +33,11 @@ export const memoryLimits = { entries: 200, title: 160, body: 8000, context: 120
 function record(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
-function text(value: unknown, max: number): value is string {
+function text(value: unknown, maximumLength: number): value is string {
   return (
     typeof value === 'string' &&
     value.trim().length > 0 &&
-    value.length <= max &&
+    value.length <= maximumLength &&
     !value.includes('\0')
   );
 }

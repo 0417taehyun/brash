@@ -7,7 +7,7 @@ import { Selector } from '@astryxdesign/core/Selector';
 import { VStack } from '@astryxdesign/core/Stack';
 import { Text } from '@astryxdesign/core/Text';
 import { Cog6ToothIcon } from '@heroicons/react/24/outline';
-import { useLocale } from './locale.js';
+import { t, useLocale } from './locale.js';
 import type { Locale } from './locale.js';
 
 const languageNames: Record<Locale, string> = { ko: '한국어', en: 'English' };
@@ -21,7 +21,7 @@ function systemLanguage(): Locale {
 }
 
 export function LanguageSettingsPreview() {
-  const { locale, setLocale, t } = useLocale();
+  const { locale, setLocale } = useLocale();
   const [isOpen, setIsOpen] = useState(false);
   const [followsSystem, setFollowsSystem] = useState(false);
   const systemLocale = systemLanguage();

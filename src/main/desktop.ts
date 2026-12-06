@@ -1,6 +1,6 @@
 import { parseHandoffSource, parseHandoffBrief } from '../contracts/handoff.js';
 import { ArtifactPreviews } from '../adapters/artifact-preview.js';
-import { buildOf, connectHost, hostPaths, liveLockPid } from '../adapters/host-client.js';
+import { buildOf, connectHost, hostPaths, liveLockProcessId } from '../adapters/host-client.js';
 import type { HostConnection } from '../adapters/host-client.js';
 import { parseMemorySave } from '../contracts/memory.js';
 import { parseHistoryCursor, parseHistoryTimelineCursor } from '../contracts/history.js';
@@ -35,7 +35,6 @@ if (process.env.BRASH_DATA_DIR) app.setPath('userData', resolve(process.env.BRAS
 const root = dirname(fileURLToPath(import.meta.url));
 const mainUrl = 'brash-app://desktop/index.html';
 let window: BrowserWindow | null = null;
-// The background server holds runs and state; this app joins it and may leave at any time.
 let host: HostConnection | null = null;
 let state: DesktopState | null = null;
 let quitting = false;
@@ -66,9 +65,8 @@ function verified(event: IpcMainInvokeEvent) {
   if (!host) throw new Error('백그라운드 서버에 연결하는 중입니다. 잠시 후 다시 시도하세요.');
   return host;
 }
-const call = (event: IpcMainInvokeEvent, method: HostMethod, ...args: unknown[]) =>
-  verified(event).call(method, ...args);
-// The latest state the server pushed, for checks that need a conversation's folder at once.
+const call = (event: IpcMainInvokeEvent, method: HostMethod, ...callArguments: unknown[]) =>
+  verified(event).call(method, ...callArguments);
 function selectedSession(value: unknown) {
   const id = requireString(value, 'sessionId', 100);
   const selected = state?.sessions.find((item) => item.id === id);
@@ -231,38 +229,37 @@ function registerIpc() {
       : content;
   });
 }
-const delay = (ms: number) => new Promise((done) => setTimeout(done, ms));
+const delay = (milliseconds: number) => new Promise((done) => setTimeout(done, milliseconds));
 const reason = (error: unknown) => (error instanceof Error ? error.message : String(error));
 function deliver(next: DesktopState) {
   state = next;
   if (window && !window.isDestroyed()) window.webContents.send('brash:state', next);
 }
-/** Joins the running server, starting one in Node mode of this same executable when none answers. */
-async function reach(dataDir: string): Promise<HostConnection> {
-  const paths = hostPaths(dataDir);
+function causeLeftByFailedServer(errorPath: string): string | null {
+  try {
+    return readFileSync(errorPath, 'utf8');
+  } catch {
+    return null;
+  }
+}
+async function reach(dataDirectory: string): Promise<HostConnection> {
+  const paths = hostPaths(dataDirectory);
   const deadline = Date.now() + 15000;
   let started = false;
   let cause: string | null = null;
   for (;;) {
     try {
-      return await connectHost(dataDir, { onState: deliver });
+      return await connectHost(dataDirectory, { onState: deliver });
     } catch (error) {
-      // A server that failed to start leaves its cause; stop waiting as soon as it is there.
-      try {
-        if (started) cause ??= readFileSync(paths.error, 'utf8');
-      } catch {
-        // No cause yet: the server may still be starting.
-      }
+      if (started) cause ??= causeLeftByFailedServer(paths.error);
       if (cause !== null || Date.now() > deadline)
         throw new Error(
           `백그라운드 서버를 시작하지 못했습니다.\n원인: ${cause ?? `15초 안에 응답이 없습니다 (${reason(error)})`}`,
           { cause: error },
         );
-      // No live server holds the lock: its socket is left over, and the new server removes it.
-      if (!started && liveLockPid(paths.lock) === null) {
+      if (!started && liveLockProcessId(paths.lock) === null) {
         rmSync(paths.error, { force: true });
-        // Detached in its own group and released, so quitting or crashing this app leaves it running.
-        spawn(process.execPath, [join(root, 'host.mjs'), dataDir], {
+        spawn(process.execPath, [join(root, 'host.mjs'), dataDirectory], {
           detached: true,
           stdio: 'ignore',
           env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
@@ -277,8 +274,7 @@ async function reach(dataDir: string): Promise<HostConnection> {
     }
   }
 }
-/** An older or newer server ends before this app starts its own; its busy work decides when. */
-async function replace(link: HostConnection) {
+async function replaceServerOfAnotherVersion(link: HostConnection) {
   let busy = link.busy;
   if (busy.runs + busy.tasks) {
     const { response } = await dialog.showMessageBox({
@@ -295,7 +291,7 @@ async function replace(link: HostConnection) {
         busy = parseStatus(await link.call('status')).busy;
       }
     } catch {
-      return; // The old server ended by itself; the next attempt starts a new one.
+      return;
     }
   }
   try {
@@ -309,14 +305,13 @@ async function replace(link: HostConnection) {
   }
   await link.closed;
 }
-/** Connects until it works or the user quits; false when the user quit. */
 async function attach(): Promise<boolean> {
   for (;;) {
     try {
       const build = buildOf(join(root, 'host.mjs'));
       const link = await reach(app.getPath('userData'));
       if (!sameMajor(link.protocol, hostProtocol)) {
-        await replace(link);
+        await replaceServerOfAnotherVersion(link);
         continue;
       }
       host = link;
@@ -325,7 +320,6 @@ async function attach(): Promise<boolean> {
         if (host === link) host = null;
         if (!quitting) void attach();
       });
-      // A rebuilt or updated app: the server keeps its runs on the old code, then hands over and this app joins the new one.
       if (link.build !== build) void link.call('retire').catch(() => {});
       return true;
     } catch (error) {
@@ -364,7 +358,6 @@ async function stopAllAndQuit() {
   app.quit();
 }
 function setMenu() {
-  // Roles keep the standard Edit and Window commands (copy, paste, minimise) working.
   Menu.setApplicationMenu(
     Menu.buildFromTemplate([
       {
@@ -471,7 +464,6 @@ async function boot() {
   if (!(await attach())) return;
   await createWindow();
 }
-// Quitting, closing the window or a crash only ends this app's connection; runs keep going.
 app.on('before-quit', () => {
   quitting = true;
   host?.close();

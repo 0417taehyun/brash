@@ -7,18 +7,18 @@ import { parseMarkdownAst } from '@astryxdesign/core/Markdown/parser';
 
 test('bold closes next to CJK letters after punctuation; code, escapes and other text keep CommonMark', async () => {
   await mkdir('dist', { recursive: true });
-  const dir = await mkdtemp(resolve('dist/markdown-plugins-test-'));
+  const directory = await mkdtemp(resolve('dist/markdown-plugins-test-'));
   try {
-    // External packages, so the plugin and this parser share one Astryx copy.
+    const packagesSharedWithThisParserSoAstryxLoadsOnce = 'external';
     await build({
       entryPoints: ['src/renderer/markdown-plugins.ts'],
       bundle: true,
-      packages: 'external',
+      packages: packagesSharedWithThisParserSoAstryxLoadsOnce,
       platform: 'node',
       format: 'esm',
-      outfile: join(dir, 'plugins.mjs'),
+      outfile: join(directory, 'plugins.mjs'),
     });
-    const { markdownPlugins } = await import(join(dir, 'plugins.mjs'));
+    const { markdownPlugins } = await import(join(directory, 'plugins.mjs'));
     const flat = (node) =>
       node.type === 'text'
         ? node.value
@@ -45,6 +45,6 @@ test('bold closes next to CJK letters after punctuation; code, escapes and other
     assert.equal(render('`**"코드"**입니다`'), '`**"코드"**입니다`');
     assert.equal(render('```\n**"코드"**입니다\n```'), '<pre>**"코드"**입니다</pre>');
   } finally {
-    await rm(dir, { recursive: true, force: true });
+    await rm(directory, { recursive: true, force: true });
   }
 });

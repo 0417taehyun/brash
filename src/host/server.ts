@@ -9,7 +9,7 @@ import { DesktopService } from './desktop-service.js';
 import { MemoryService } from '../application/memory-service.js';
 import type { ProviderRunner } from '../application/provider.js';
 import { MemoryStore } from '../adapters/memory-store.js';
-import { hostPaths, liveLockPid } from '../adapters/host-client.js';
+import { hostPaths, liveLockProcessId } from '../adapters/host-client.js';
 import { heldByEarlierServer } from '../adapters/open-elsewhere.js';
 import { claudeProcesses } from '../adapters/providers/claude.js';
 import { parseHandoffBrief, parseHandoffSource } from '../contracts/handoff.js';
@@ -29,9 +29,7 @@ import type { HostMessage, HostMethod, HostRequest, HostStatus } from '../contra
 
 export type HostOptions = {
   dataDir: string;
-  /** The server's code, as `buildOf` names it; told to apps when they join. */
   build?: string;
-  /** How long the server stays with no run, no Claude process and no app before it ends. */
   idleMs?: number;
   runner?: ProviderRunner;
   discoverProviders?: () => Promise<DesktopState['providers']>;
@@ -41,8 +39,7 @@ export type Host = { closed: Promise<void>; shutdown: () => Promise<void> };
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-// Arguments reach the script as argv, never its source, so no text can run as AppleScript.
-function notify(text: string) {
+function notifyPassingTextAsScriptArgument(text: string) {
   execFile(
     'osascript',
     ['-e', 'on run argv', '-e', 'display notification (item 1 of argv)', '-e', 'end run', text],
@@ -50,34 +47,28 @@ function notify(text: string) {
   );
 }
 
-/** Takes the lock when no live server holds it; a dead server's lock is removed first. */
 function acquire(lock: string): boolean {
-  const temp = `${lock}.${process.pid}`;
-  writeFileSync(temp, String(process.pid), { mode: 0o600 });
+  const removeDeadLockRacingOnlyWhenTwoAppBuildsStartServersTogether = () =>
+    rmSync(lock, { force: true });
+  const fullyWrittenLock = `${lock}.${process.pid}`;
+  writeFileSync(fullyWrittenLock, String(process.pid), { mode: 0o600 });
   try {
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
-        // A hard link appears whole or not at all, so no server reads a half-written pid.
-        linkSync(temp, lock);
+        linkSync(fullyWrittenLock, lock);
         return true;
       } catch (error) {
         if (!(error instanceof Error && 'code' in error && error.code === 'EEXIST')) throw error;
       }
-      if (liveLockPid(lock) !== null) return false;
-      // shortcut: two servers starting together over a dead lock could both remove it; the app
-      // starts one server at a time, so only two app builds opening at once can race here.
-      rmSync(lock, { force: true });
+      if (liveLockProcessId(lock) !== null) return false;
+      removeDeadLockRacingOnlyWhenTwoAppBuildsStartServersTogether();
     }
     return false;
   } finally {
-    rmSync(temp, { force: true });
+    rmSync(fullyWrittenLock, { force: true });
   }
 }
 
-/**
- * Starts the background server: it owns Provider processes and live state, and apps join and
- * leave over a Unix socket. Resolves null when another live server holds the lock.
- */
 export async function startHost(options: HostOptions): Promise<Host | null> {
   const paths = hostPaths(options.dataDir);
   mkdirSync(paths.folder, { recursive: true, mode: 0o700 });
@@ -97,7 +88,6 @@ export async function startHost(options: HostOptions): Promise<Host | null> {
   };
   const push = (state: DesktopState) => {
     for (const client of clients) send(client, { type: 'state', state });
-    // Notification Center keeps what it shows, so the text names the request, never its command or content.
     for (const session of state.sessions)
       for (const run of session.runs) {
         const request = run.interaction;
@@ -107,11 +97,13 @@ export async function startHost(options: HostOptions): Promise<Host | null> {
         const clean = (text: string) =>
           text
             .split('')
-            .filter((c) => c.charCodeAt(0) >= 32 && c.charCodeAt(0) !== 127)
+            .filter((character) => character.charCodeAt(0) >= 32 && character.charCodeAt(0) !== 127)
             .join('')
             .slice(0, 80);
-        (options.notify ?? notify)(
-          `Brash · 승인 대기 · ${clean(session.title)} · ${clean(request.title.split(' · ').at(-1) ?? request.title)}`,
+        const requestNameWithoutCommandOrContent =
+          request.title.split(' · ').at(-1) ?? request.title;
+        (options.notify ?? notifyPassingTextAsScriptArgument)(
+          `Brash · 승인 대기 · ${clean(session.title)} · ${clean(requestNameWithoutCommandOrContent)}`,
         );
       }
   };
@@ -158,7 +150,10 @@ export async function startHost(options: HostOptions): Promise<Host | null> {
       return session;
     };
     const workspaceOf = (value: unknown) => (value === null ? null : selected(value).workspacePath);
-    const handlers: Record<Exclude<HostMethod, 'shutdownAll'>, (...args: unknown[]) => unknown> = {
+    const handlers: Record<
+      Exclude<HostMethod, 'shutdownAll'>,
+      (...callArguments: unknown[]) => unknown
+    > = {
       prepareHandoff: (source, target) =>
         service.prepareHandoff(parseHandoffSource(source), requireProvider(target)),
       confirmHandoff: (id, brief) =>
@@ -233,7 +228,6 @@ export async function startHost(options: HostOptions): Promise<Host | null> {
       },
     };
     let stopping: Promise<void> | null = null;
-    // The current close(): cancel every run, wait up to 8 seconds for them to stop, end Claude.
     const stop = () => (stopping ??= service.close());
     let finishing: Promise<void> | null = null;
     const finish = () =>
@@ -241,17 +235,17 @@ export async function startHost(options: HostOptions): Promise<Host | null> {
         clearInterval(idleTimer);
         server.close();
         for (const socket of sockets) socket.end();
-        // Replies already written reach the apps before the process exits.
+        const writtenRepliesDelivered = Promise.all(
+          [...sockets].map((socket) => new Promise((done) => socket.once('close', done))),
+        );
         await Promise.race([
-          Promise.all(
-            [...sockets].map((socket) => new Promise((done) => socket.once('close', done))),
-          ),
+          writtenRepliesDelivered,
           new Promise((done) => setTimeout(done, 1000)),
         ]);
         for (const socket of sockets) socket.destroy();
         rmSync(paths.socket, { force: true });
         rmSync(paths.token, { force: true });
-        if (liveLockPid(paths.lock) === process.pid) rmSync(paths.lock, { force: true });
+        if (liveLockProcessId(paths.lock) === process.pid) rmSync(paths.lock, { force: true });
         ended();
       })());
     const shutdown = async () => {
@@ -261,7 +255,6 @@ export async function startHost(options: HostOptions): Promise<Host | null> {
         await finish();
       }
     };
-    // A server of an older build hands over to the app's build once nothing runs in it, apps or not.
     const retireIfIdle = () => {
       if (retiring && !stopping && !working()) void shutdown().catch(() => {});
     };
@@ -282,7 +275,6 @@ export async function startHost(options: HostOptions): Promise<Host | null> {
           await stop();
           reply({ value: null });
         } catch (error) {
-          // The server still ends: the user asked for everything to stop, and the reply says what was not confirmed.
           reply({ error: message(error) });
         }
         return finish();
@@ -330,7 +322,6 @@ export async function startHost(options: HostOptions): Promise<Host | null> {
           state: same ? service.snapshot() : null,
         });
       });
-      // An app that vanished; its close event follows.
       socket.on('error', () => {});
       socket.on('close', () => {
         sockets.delete(socket);
@@ -346,15 +337,16 @@ export async function startHost(options: HostOptions): Promise<Host | null> {
       });
     });
     chmodSync(paths.socket, 0o600);
-    const idleMs = options.idleMs ?? 10 * 60 * 1000;
+    const idleMilliseconds = options.idleMs ?? 10 * 60 * 1000;
     let idleSince = Date.now();
     idleTimer = setInterval(
       () => {
         retireIfIdle();
         if (sockets.size || working()) idleSince = Date.now();
-        else if (Date.now() - idleSince >= idleMs && !stopping) void shutdown().catch(() => {});
+        else if (Date.now() - idleSince >= idleMilliseconds && !stopping)
+          void shutdown().catch(() => {});
       },
-      Math.min(idleMs / 4, 30000),
+      Math.min(idleMilliseconds / 4, 30000),
     );
     return { closed, shutdown };
   } catch (error) {

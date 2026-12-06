@@ -1,10 +1,9 @@
 import { useState, type ReactNode } from 'react';
 import { Button } from '@astryxdesign/core/Button';
 import { VStack } from '@astryxdesign/core/Stack';
-import { useLocale } from './locale.js';
+import { t, useLocale } from './locale.js';
 import { messageHead } from './long-message-model.js';
 
-/** A long message shows its start with 더 보기; a short one shows whole. */
 export function LongMessage({
   text,
   isFoldedAlways = false,
@@ -14,7 +13,7 @@ export function LongMessage({
   isFoldedAlways?: boolean;
   render: (text: string) => ReactNode;
 }) {
-  const { t } = useLocale();
+  useLocale();
   const [isOpen, setIsOpen] = useState(false);
   const head = messageHead(text, isFoldedAlways);
   if (head === null) return <>{render(text)}</>;

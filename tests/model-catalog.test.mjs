@@ -7,10 +7,10 @@ import { pathToFileURL } from 'node:url';
 import { build } from 'esbuild';
 
 async function fixture(run) {
-  const dir = await mkdtemp(path.join(tmpdir(), 'brash-models-'));
+  const directory = await mkdtemp(path.join(tmpdir(), 'brash-models-'));
   try {
-    const bundle = path.join(dir, 'catalog.mjs');
-    const sdk = path.join(dir, 'sdk.mjs');
+    const bundle = path.join(directory, 'catalog.mjs');
+    const sdk = path.join(directory, 'sdk.mjs');
     await writeFile(
       sdk,
       `
@@ -48,7 +48,7 @@ export function query({prompt,options}) {
     });
     const { createModelCatalog } = await import(pathToFileURL(bundle));
     const { state } = await import(pathToFileURL(sdk));
-    const executable = path.join(dir, 'codex');
+    const executable = path.join(directory, 'codex');
     await writeFile(
       executable,
       `#!${process.execPath}
@@ -69,17 +69,17 @@ rl.createInterface({input:process.stdin}).on('line',line=>{
 `,
     );
     await chmod(executable, 0o700);
-    await run({ dir, executable, createModelCatalog, state });
+    await run({ dir: directory, executable, createModelCatalog, state });
   } finally {
-    await rm(dir, { recursive: true, force: true });
+    await rm(directory, { recursive: true, force: true });
   }
 }
 
 test('Claude model catalog initializes without a user turn or persistent session', async () =>
-  fixture(async ({ dir, createModelCatalog, state }) => {
+  fixture(async ({ dir: directory, createModelCatalog, state }) => {
     const catalog = createModelCatalog();
     try {
-      assert.deepEqual(await catalog.list('claude', '/never-executed', dir), [
+      assert.deepEqual(await catalog.list('claude', '/never-executed', directory), [
         {
           id: 'runtime-model',
           label: 'Runtime model',
@@ -94,57 +94,57 @@ test('Claude model catalog initializes without a user turn or persistent session
       assert.equal(state.yielded, false);
       assert.equal(state.closed, true);
       state.mode = 'invalid';
-      await assert.rejects(catalog.list('claude', '/never-executed', dir), /지원하지 않는/);
+      await assert.rejects(catalog.list('claude', '/never-executed', directory), /지원하지 않는/);
     } finally {
       await catalog.close();
     }
   }));
 
 test('Codex discovers all pages, uses wire model IDs and preserves runtime efforts', async () =>
-  fixture(async ({ dir, executable, createModelCatalog }) => {
+  fixture(async ({ dir: directory, executable, createModelCatalog }) => {
     const catalog = createModelCatalog();
     try {
-      const models = await catalog.list('codex', executable, dir);
+      const models = await catalog.list('codex', executable, directory);
       assert.deepEqual(
         models.map((model) => model.id),
         ['first-wire', 'second-wire'],
       );
       assert.deepEqual(models[0].efforts, ['low', 'ultra']);
       assert.equal(models[0].isDefault, true);
-      const methods = (await readFile(path.join(dir, 'requests.jsonl'), 'utf8'))
+      const methods = (await readFile(path.join(directory, 'requests.jsonl'), 'utf8'))
         .trim()
         .split('\n')
         .map((line) => JSON.parse(line).method);
       assert.deepEqual(methods, ['initialize', 'initialized', 'model/list', 'model/list']);
-      await writeFile(path.join(dir, 'mode.txt'), 'repeat');
-      await assert.rejects(catalog.list('codex', executable, dir), /반복/);
-      await writeFile(path.join(dir, 'mode.txt'), 'invalid');
-      await assert.rejects(catalog.list('codex', executable, dir), /정보/);
+      await writeFile(path.join(directory, 'mode.txt'), 'repeat');
+      await assert.rejects(catalog.list('codex', executable, directory), /반복/);
+      await writeFile(path.join(directory, 'mode.txt'), 'invalid');
+      await assert.rejects(catalog.list('codex', executable, directory), /정보/);
     } finally {
       await catalog.close();
     }
   }));
 
 test('closing catalog rejects in-flight requests and terminates its subprocess', async () =>
-  fixture(async ({ dir, executable, createModelCatalog, state }) => {
+  fixture(async ({ dir: directory, executable, createModelCatalog, state }) => {
     const catalog = createModelCatalog();
     state.mode = 'waiting';
-    const claude = assert.rejects(catalog.list('claude', '/never-executed', dir), /종료/);
-    await writeFile(path.join(dir, 'mode.txt'), 'waiting');
-    const codex = assert.rejects(catalog.list('codex', executable, dir), /종료/);
-    let pid;
-    for (let i = 0; i < 100; i++) {
+    const claude = assert.rejects(catalog.list('claude', '/never-executed', directory), /종료/);
+    await writeFile(path.join(directory, 'mode.txt'), 'waiting');
+    const codex = assert.rejects(catalog.list('codex', executable, directory), /종료/);
+    let processId;
+    for (let attempt = 0; attempt < 100; attempt++) {
       try {
-        pid = Number(await readFile(path.join(dir, 'pid.txt'), 'utf8'));
+        processId = Number(await readFile(path.join(directory, 'pid.txt'), 'utf8'));
         break;
       } catch (error) {
         if (error.code !== 'ENOENT') throw error;
         await new Promise((resolve) => setTimeout(resolve, 10));
       }
     }
-    assert.ok(pid);
+    assert.ok(processId);
     await catalog.close();
     await Promise.all([claude, codex]);
-    assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });
-    await assert.rejects(catalog.list('codex', executable, dir), /종료/);
+    assert.throws(() => process.kill(processId, 0), { code: 'ESRCH' });
+    await assert.rejects(catalog.list('codex', executable, directory), /종료/);
   }));

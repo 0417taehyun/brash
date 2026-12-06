@@ -26,9 +26,9 @@ test('artifact access rejects traversal and symlinks, imports copies without mut
     await assert.rejects(readArtifact(root, '../secret.txt'));
     await assert.rejects(readArtifact(root, 'leak.txt'));
     assert.equal((await readArtifact(root, 'index.html')).content, '<h1>Artifact</h1>');
-    const a = await importAttachment(root, join(outside, 'secret.txt'));
-    assert.notEqual(a.path, join(outside, 'secret.txt'));
-    assert.equal(a.name, 'secret.txt');
+    const attachment = await importAttachment(root, join(outside, 'secret.txt'));
+    assert.notEqual(attachment.path, join(outside, 'secret.txt'));
+    assert.equal(attachment.name, 'secret.txt');
   } finally {
     await rm(root, { recursive: true, force: true });
     await rm(outside, { recursive: true, force: true });

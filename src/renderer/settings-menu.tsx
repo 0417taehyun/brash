@@ -9,7 +9,7 @@ import {
 import { Text } from '@astryxdesign/core/Text';
 import { Icon } from '@astryxdesign/core/Icon';
 import { Cog6ToothIcon } from '@heroicons/react/24/outline';
-import { useLocale } from './locale.js';
+import { t, useLocale } from './locale.js';
 
 export type ColorMode = 'light' | 'dark' | 'system';
 const colorModeKey = 'brash.ui.colorMode';
@@ -21,7 +21,6 @@ function savedColorMode(): ColorMode {
     return 'system';
   }
 }
-/** The chosen light/dark mode, kept across restarts like the language preference. */
 export function useColorMode() {
   const [colorMode, setColorMode] = useState(savedColorMode);
   const [saveFailed, setSaveFailed] = useState(false);
@@ -45,7 +44,7 @@ export function SettingsMenu({
   onColorMode: (mode: ColorMode) => void;
   colorSaveFailed: boolean;
 }) {
-  const { preference, locale, setPreference, persistenceError, t } = useLocale();
+  const { preference, locale, setPreference, persistenceError } = useLocale();
   const modes = {
     light: t('라이트', 'Light'),
     dark: t('다크', 'Dark'),

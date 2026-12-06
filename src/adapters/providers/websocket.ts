@@ -1,14 +1,14 @@
 import { randomBytes } from 'node:crypto';
 import type { Readable, Writable } from 'node:stream';
 
-const maxMessage = 16 * 1024 * 1024;
+const maximumMessageBytes = 16 * 1024 * 1024;
 
 function unmask(payload: Buffer, mask: Buffer): Buffer {
   for (const [index, byte] of payload.entries()) payload[index] = byte ^ (mask[index % 4] ?? 0);
   return payload;
 }
 
-function frame(opcode: number, payload: Buffer): Buffer {
+function maskedClientFrame(opcode: number, payload: Buffer): Buffer {
   const length = payload.length;
   const size = length < 126 ? 2 : length < 65536 ? 4 : 10;
   const head = Buffer.alloc(size);
@@ -16,17 +16,10 @@ function frame(opcode: number, payload: Buffer): Buffer {
   head[1] = 0x80 | (size === 2 ? length : size === 4 ? 126 : 127);
   if (size === 4) head.writeUInt16BE(length, 2);
   if (size === 10) head.writeBigUInt64BE(BigInt(length), 2);
-  // A client masks every frame it sends (RFC 6455 5.3).
   const mask = randomBytes(4);
   return Buffer.concat([head, mask, unmask(Buffer.from(payload), mask)]);
 }
 
-/**
- * A WebSocket client over a byte stream: `codex app-server proxy` relays its stdio to the Codex
- * daemon's control socket, which speaks WebSocket, not line-delimited JSON. Text messages only;
- * pings are answered and fragments joined. `closed` runs on a refused upgrade, a close frame or a
- * message over the limit.
- */
 export function websocket(
   output: Writable,
   input: Readable,
@@ -43,7 +36,7 @@ export function websocket(
   const waiting: Buffer[] = [];
   const write = (opcode: number, payload: Buffer) => {
     if (done) return;
-    const bytes = frame(opcode, payload);
+    const bytes = maskedClientFrame(opcode, payload);
     if (open) output.write(bytes);
     else waiting.push(bytes);
   };
@@ -86,10 +79,10 @@ export function websocket(
       } else if (length === 127) {
         if (buffer.length < 10) return;
         const long = buffer.readBigUInt64BE(2);
-        length = long > BigInt(maxMessage) ? maxMessage + 1 : Number(long);
+        length = long > BigInt(maximumMessageBytes) ? maximumMessageBytes + 1 : Number(long);
         offset = 10;
       }
-      if (length > maxMessage) {
+      if (length > maximumMessageBytes) {
         close(new Error('Codex message exceeded size limit'));
         return;
       }
@@ -105,7 +98,7 @@ export function websocket(
       else if (opcode === 8) close(new Error('Codex shared server closed the connection'));
       else if (opcode <= 2) {
         fragmentBytes += payload.length;
-        if (fragmentBytes > maxMessage) {
+        if (fragmentBytes > maximumMessageBytes) {
           close(new Error('Codex message exceeded size limit'));
           return;
         }
@@ -122,9 +115,7 @@ export function websocket(
   return {
     send: (text: string) => write(1, Buffer.from(text, 'utf8')),
     ping: () => write(9, Buffer.alloc(0)),
-    /** Milliseconds since the last bytes arrived; a ping's pong counts. */
     idle: () => Date.now() - seen,
-    /** Whether the server has answered a ping, so its silence can mean it is gone. */
     answersPings: () => pongs > 0,
   };
 }

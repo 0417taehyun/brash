@@ -23,7 +23,7 @@ const { DesktopService } = await import(join(directory, 'service.mjs'));
 const { isSession } = await import(join(directory, 'contract.mjs'));
 const { observedSpans } = await import(join(directory, 'model.mjs'));
 const until = async (predicate) => {
-  for (let i = 0; i < 150; i++) {
+  for (let attempt = 0; attempt < 150; attempt++) {
     if (predicate()) return;
     await new Promise((resolve) => setTimeout(resolve, 5));
   }
@@ -99,7 +99,7 @@ const observation = (nativeId, phase, extra = {}) => ({
 });
 
 test('structured request/result, approval wait and scoped usage persist without raw tool payloads', async () => {
-  const f = fixture(async (input) => {
+  const harness = fixture(async (input) => {
     input.onEvent(observation('tool-1', 'requested'));
     input.onEvent(observation('tool-1', 'requested'));
     const answer = await input.interact({
@@ -113,21 +113,21 @@ test('structured request/result, approval wait and scoped usage persist without 
     input.onEvent({ type: 'usage', usage: { inputTokens: 0, outputTokens: 9 }, scope: 'session' });
     return { status: 'completed', text: 'Declined safely' };
   });
-  await f.service.initialize();
-  const id = await f.service.create('claude');
-  f.service.send({ sessionId: id, text: 'Inspect', attachmentIds: [] });
-  const run = f.service.sessions[0].runs[0];
+  await harness.service.initialize();
+  const id = await harness.service.create('claude');
+  harness.service.send({ sessionId: id, text: 'Inspect', attachmentIds: [] });
+  const run = harness.service.sessions[0].runs[0];
   await until(() => run.status === 'waiting');
   assert.equal(
-    f.saved()[0].runs[0].observations.filter((event) => event.nativeId === 'tool-1').length,
+    harness.saved()[0].runs[0].observations.filter((event) => event.nativeId === 'tool-1').length,
     1,
   );
   assert.ok(
-    f
+    harness
       .saved()[0]
       .runs[0].observations.some((event) => event.kind === 'approval' && event.phase === 'started'),
   );
-  f.service.respond(run.id, { requestId: 'approval-1', decision: 'deny' });
+  harness.service.respond(run.id, { requestId: 'approval-1', decision: 'deny' });
   await until(() => run.endedAt !== null);
   assert.equal(run.status, 'completed');
   assert.equal(run.usageScope, 'session');
@@ -140,54 +140,54 @@ test('structured request/result, approval wait and scoped usage persist without 
     ),
   );
   assert.ok(run.observations.some((event) => event.kind === 'run' && event.phase === 'completed'));
-  assert.ok(isSession(f.saved()[0]));
+  assert.ok(isSession(harness.saved()[0]));
   assert.equal(JSON.stringify(run.observations).includes('PRIVATE_APPROVAL_DETAIL'), false);
-  assert.equal(JSON.stringify(f.journal).includes('PRIVATE_APPROVAL_DETAIL'), false);
-  await f.service.close();
+  assert.equal(JSON.stringify(harness.journal).includes('PRIVATE_APPROVAL_DETAIL'), false);
+  await harness.service.close();
 });
 
 test('bounded observations expose truncation and do not invent completion for missing native results', async () => {
-  const f = fixture(async (input) => {
+  const harness = fixture(async (input) => {
     for (let index = 0; index < 1003; index++)
       input.onEvent(observation(`call-${index}`, 'requested'));
     return { status: 'completed', text: 'done' };
   });
-  await f.service.initialize();
-  const id = await f.service.create('claude');
-  f.service.send({ sessionId: id, text: 'inspect', attachmentIds: [] });
-  const run = f.service.sessions[0].runs[0];
+  await harness.service.initialize();
+  const id = await harness.service.create('claude');
+  harness.service.send({ sessionId: id, text: 'inspect', attachmentIds: [] });
+  const run = harness.service.sessions[0].runs[0];
   await until(() => run.endedAt !== null);
   assert.equal(run.observations.length, 1000);
   assert.ok(run.observationsDropped > 0);
-  assert.ok(isSession(f.saved()[0]));
+  assert.ok(isSession(harness.saved()[0]));
   const unfinished = observedSpans(run).find((span) => span.kind === 'tool');
   assert.equal(unfinished.status, 'unknown');
   assert.equal(unfinished.receivedDuration, null);
-  await f.service.close();
+  await harness.service.close();
 });
 
 test('invalid typed telemetry fails the run before subsequent provider work', async () => {
   let continued = false;
-  const f = fixture(async (input) => {
+  const harness = fixture(async (input) => {
     input.onEvent(observation('bad', 'completed', { nativeAt: 'not-a-date' }));
     continued = true;
     return { status: 'completed', text: 'bad' };
   });
-  await f.service.initialize();
-  const id = await f.service.create('claude');
-  f.service.send({ sessionId: id, text: 'inspect', attachmentIds: [] });
-  const run = f.service.sessions[0].runs[0];
+  await harness.service.initialize();
+  const id = await harness.service.create('claude');
+  harness.service.send({ sessionId: id, text: 'inspect', attachmentIds: [] });
+  const run = harness.service.sessions[0].runs[0];
   await until(() => run.endedAt !== null);
   assert.equal(continued, false);
   assert.equal(run.status, 'failed');
   assert.match(run.error, /Invalid structured/);
-  assert.ok(isSession(f.saved()[0]));
-  await f.service.close();
+  assert.ok(isSession(harness.saved()[0]));
+  await harness.service.close();
 });
 
 test('stop reaches the runner even when persistence is unavailable', async () => {
   let aborted = false;
-  const f = fixture(async (input) => {
+  const harness = fixture(async (input) => {
     await new Promise((resolve) =>
       input.signal.addEventListener(
         'abort',
@@ -200,47 +200,47 @@ test('stop reaches the runner even when persistence is unavailable', async () =>
     );
     return { status: 'cancelled', text: '' };
   });
-  await f.service.initialize();
-  const id = await f.service.create('claude');
-  f.service.send({ sessionId: id, text: 'inspect', attachmentIds: [] });
-  const run = f.service.sessions[0].runs[0];
-  f.fail(true);
-  f.service.cancel(run.id);
+  await harness.service.initialize();
+  const id = await harness.service.create('claude');
+  harness.service.send({ sessionId: id, text: 'inspect', attachmentIds: [] });
+  const run = harness.service.sessions[0].runs[0];
+  harness.fail(true);
+  harness.service.cancel(run.id);
   assert.equal(aborted, true);
   assert.equal(run.status, 'stopping');
-  f.fail(false);
+  harness.fail(false);
   await until(() => run.endedAt !== null);
   assert.equal(run.status, 'cancelled');
-  await f.service.close();
+  await harness.service.close();
 });
 
 test('artifact refresh rejects stale completion and rolls back failed save', async () => {
-  const f = fixture(async () => ({ status: 'completed', text: '' }));
-  await f.service.initialize();
-  const id = await f.service.create('claude');
+  const harness = fixture(async () => ({ status: 'completed', text: '' }));
+  await harness.service.initialize();
+  const id = await harness.service.create('claude');
   const pending = [];
-  f.dependencies.workspace.collectArtifacts = () => new Promise((resolve) => pending.push(resolve));
-  const first = f.service.refreshArtifacts(id);
-  const second = f.service.refreshArtifacts(id);
+  harness.dependencies.workspace.collectArtifacts = () =>
+    new Promise((resolve) => pending.push(resolve));
+  const first = harness.service.refreshArtifacts(id);
+  const second = harness.service.refreshArtifacts(id);
   const artifact = { path: 'new.html', name: 'new.html', kind: 'html', version: 'new', size: 1 };
   pending[1]([artifact]);
   await second;
   pending[0]([]);
   assert.deepEqual(await first, [artifact]);
-  f.fail(true);
-  const third = f.service.refreshArtifacts(id);
+  harness.fail(true);
+  const third = harness.service.refreshArtifacts(id);
   pending[2]([]);
   await assert.rejects(third, /disk/);
-  assert.deepEqual(f.service.sessions[0].artifacts, [artifact]);
-  f.fail(false);
-  await f.service.close();
+  assert.deepEqual(harness.service.sessions[0].artifacts, [artifact]);
+  harness.fail(false);
+  await harness.service.close();
 });
 
 test('enabled memory reaches actual sends and reviews; telemetry records only inclusion ids', async () => {
   const prompts = [];
-  const f = fixture(
+  const harness = fixture(
     async (input) => {
-      // Memory travels with Brash's instructions on a send and in the review's own prompt.
       prompts.push(`${input.instructions ?? ''}\n${input.prompt}`);
       return { status: 'completed', text: 'done' };
     },
@@ -254,24 +254,24 @@ test('enabled memory reaches actual sends and reviews; telemetry records only in
       },
     },
   );
-  await f.service.initialize();
-  const id = await f.service.create('claude');
-  f.service.send({ sessionId: id, text: 'inspect', attachmentIds: [] });
-  await until(() => f.service.sessions[0].runs[0].endedAt !== null);
-  await f.service.review(id);
-  await until(() => f.service.sessions[0].runs[1].endedAt !== null);
+  await harness.service.initialize();
+  const id = await harness.service.create('claude');
+  harness.service.send({ sessionId: id, text: 'inspect', attachmentIds: [] });
+  await until(() => harness.service.sessions[0].runs[0].endedAt !== null);
+  await harness.service.review(id);
+  await until(() => harness.service.sessions[0].runs[1].endedAt !== null);
   assert.equal(prompts.length, 2);
   for (const prompt of prompts) {
     assert.match(prompt, /PRIVATE_MEMORY_BODY/);
     assert.match(prompt, /never override host approvals/);
   }
-  for (const run of f.service.sessions[0].runs) {
+  for (const run of harness.service.sessions[0].runs) {
     assert.equal(JSON.stringify(run.observations).includes('PRIVATE_MEMORY_BODY'), false);
     assert.deepEqual(run.observations.find((event) => event.kind === 'memory').memoryEntryIds, [
       'memory-1',
     ]);
   }
-  await f.service.close();
+  await harness.service.close();
 });
 
 test('legacy labels never become synthetic spans; zero received interval differs from missing endpoints', () => {

@@ -3,12 +3,12 @@ import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import electron from 'electron';
 const root = resolve(import.meta.dirname, '..');
-const env = { ...process.env };
-delete env.ELECTRON_RUN_AS_NODE;
-if (process.argv.includes('--demo')) env.BRASH_DATA_DIR = join(homedir(), '.brash-demo');
+const environment = { ...process.env };
+delete environment.ELECTRON_RUN_AS_NODE;
+if (process.argv.includes('--demo')) environment.BRASH_DATA_DIR = join(homedir(), '.brash-demo');
 const child = spawn(electron, [join(root, 'dist/desktop/main.mjs')], {
   cwd: root,
-  env,
+  env: environment,
   stdio: 'inherit',
 });
 child.on('error', (error) => {

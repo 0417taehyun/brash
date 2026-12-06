@@ -1,7 +1,5 @@
-// Adapted from Astryx ai-chat template. Copyright Meta Platforms, Inc. and affiliates.
-// Interactive design prototype: synthetic data only; no desktop bridge or Provider calls.
 import { useState } from 'react';
-import { useLocale } from './locale.js';
+import { t, useLocale } from './locale.js';
 import { LanguageSettingsPreview } from './language-settings-preview.js';
 import { CommandPalette, CommandPaletteInput } from '@astryxdesign/core/CommandPalette';
 import { createStaticSource } from '@astryxdesign/core/Typeahead';
@@ -217,7 +215,7 @@ const tabs = ['대화', '산출물', 'Observability', '메모리'];
 const isVariant = (value: string): value is Variant => variants.some((item) => item.id === value);
 
 export default function SidebarPreview() {
-  const { t } = useLocale();
+  useLocale();
   const tr = (value: string) => t(value, sidebarCopy[value] ?? value);
   const [variant, setVariant] = useState<Variant>('focus');
   const [comparison, setComparison] = useState(false);
@@ -259,9 +257,9 @@ export default function SidebarPreview() {
   if (!active || !project || !direction) return null;
   const name = (key: string, fallback: string) => aliases[key] ?? tr(fallback);
   const projectLabel = (item: Project) => name(`project:${item.id}`, item.name);
-  const groupLabel = (pid: string, day: (typeof days)[number]) =>
-    aliases[`day:${pid}:${day.id}`]
-      ? `${aliases[`day:${pid}:${day.id}`]} · ${day.id.slice(5)}`
+  const groupLabel = (groupProjectId: string, day: (typeof days)[number]) =>
+    aliases[`day:${groupProjectId}:${day.id}`]
+      ? `${aliases[`day:${groupProjectId}:${day.id}`]} · ${day.id.slice(5)}`
       : tr(day.name);
   const sessionLabel = (item: Conversation) => name(`session:${item.id}`, item.title);
   const selectedProject = projects.find((item) => item.id === active.project) ?? project;
@@ -288,9 +286,9 @@ export default function SidebarPreview() {
   };
   const actions = (key: string, original: string, kind: string) => (
     <DropdownMenu
-      renderTrigger={(props) => (
+      renderTrigger={(properties) => (
         <IconButton
-          {...props}
+          {...properties}
           label={t(`${name(key, original)} 이름 메뉴`, `${name(key, original)} name menu`)}
           icon={<Icon icon={EllipsisHorizontalIcon} size="sm" />}
           size="sm"
@@ -319,9 +317,9 @@ export default function SidebarPreview() {
     if (next) select(next);
     setPickerOpen(false);
   };
-  const sessionRows = (pid: string, day: string) => {
-    const items = visible.filter((item) => item.project === pid && item.day === day);
-    const key = `${pid}:${day}`;
+  const sessionRows = (groupProjectId: string, day: string) => {
+    const items = visible.filter((item) => item.project === groupProjectId && item.day === day);
+    const key = `${groupProjectId}:${day}`;
     const limit = comparison ? items.length : (pageSizes[key] ?? 8);
     return (
       <>
@@ -359,19 +357,19 @@ export default function SidebarPreview() {
           .map((day) => [`day:${projectId}:${day.id}`, value]),
       ),
     }));
-  const dateRows = (pid: string, onlyDay?: string) =>
+  const dateRows = (groupProjectId: string, onlyDay?: string) =>
     days
       .filter(
         (day) =>
           (!onlyDay || onlyDay === day.id) &&
-          visible.some((item) => item.project === pid && item.day === day.id),
+          visible.some((item) => item.project === groupProjectId && item.day === day.id),
       )
       .map((day) => {
-        const key = `day:${pid}:${day.id}`;
+        const key = `day:${groupProjectId}:${day.id}`;
         return (
           <SideNavItem
             key={key}
-            label={groupLabel(pid, day)}
+            label={groupLabel(groupProjectId, day)}
             collapsible={
               search
                 ? false
@@ -385,7 +383,7 @@ export default function SidebarPreview() {
             }
             actions={actions(key, day.name, '날짜 그룹')}
           >
-            {sessionRows(pid, day.id)}
+            {sessionRows(groupProjectId, day.id)}
           </SideNavItem>
         );
       });

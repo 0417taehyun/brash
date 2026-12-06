@@ -1,7 +1,6 @@
 import type { Provider, Session } from '../contracts/desktop.js';
 import type { HistorySession } from '../contracts/history.js';
 
-/** A new conversation whose first message has not been sent: no CLI session exists yet. */
 export const isUnsent = (session: Session) =>
   !session.runs.length && !session.nativeSession && !session.handoff;
 export type NavigationEntry = {
@@ -50,7 +49,7 @@ export function navigationEntries(
     });
   }
   return [...entries.values()].toSorted(
-    (a, b) => Date.parse(b.at) - Date.parse(a.at) || a.id.localeCompare(b.id),
+    (left, right) => Date.parse(right.at) - Date.parse(left.at) || left.id.localeCompare(right.id),
   );
 }
 export function filterNavigation(

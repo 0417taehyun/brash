@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 import type { PointerEvent } from 'react';
 import { HStack } from '@astryxdesign/core/Stack';
-import { useLocale } from './locale.js';
+import { t, useLocale } from './locale.js';
 import { contextRange, showRange, zoomInto } from './swimlane-model.js';
 import type { AxisRange, ZoomState } from './swimlane-model.js';
 import {
@@ -22,22 +22,19 @@ type Drag = {
   kind: 'pan' | 'draw' | 'start' | 'end';
   x0: number;
   from: AxisRange;
-  /** The range the strip mapped to pixels when the drag began, so the scale holds still while dragging. */
   scale: AxisRange;
   moved: boolean;
 };
+const shortBarsOnTop = (left: { width: number }, right: { width: number }) =>
+  right.width - left.width;
 
-/**
- * The strip above the lanes: eight views around the view. Drag the box to move, its handles to
- * resize, empty space to zoom; a click jumps there and a double-click shows everything.
- */
 export function SwimlaneOverview({
   fit,
   view,
   root,
   bounds,
   showBounds,
-  min,
+  min: minimum,
   placed,
   laneCount,
   selected,
@@ -49,7 +46,6 @@ export function SwimlaneOverview({
   fit: number;
   view: AxisRange;
   root: AxisRange;
-  /** The current zoom step, outlined when the view is narrower than it. */
   bounds: AxisRange;
   showBounds: boolean;
   min: number;
@@ -61,15 +57,14 @@ export function SwimlaneOverview({
   tickLabel: (u: number) => string;
   measure: (amount: number) => string;
 }) {
-  const { t } = useLocale();
+  useLocale();
   const [frozen, setFrozen] = useState<AxisRange | null>(null);
   const [band, setBand] = useState<{ x0: number; x1: number } | null>(null);
   const drag = useRef<Drag | null>(null);
   const length = view.b - view.a;
-  // Frozen while a drag on it is under way.
   const overview = frozen ?? contextRange(view, root);
   const overviewSize = overview.b - overview.a;
-  const ox = (u: number) => ((u - overview.a) / overviewSize) * fit;
+  const ox = (position: number) => ((position - overview.a) / overviewSize) * fit;
   const pitch = Math.min(10, 34 / Math.max(1, laneCount));
   const windowWide = ox(view.b) - ox(view.a) >= fit * 0.99;
 
@@ -95,7 +90,7 @@ export function SwimlaneOverview({
     if (current.kind === 'pan') {
       const moved = (x - current.x0) * perPixel;
       update((zoomed) =>
-        showRange(zoomed, { a: current.from.a + moved, b: current.from.b + moved }, root, min),
+        showRange(zoomed, { a: current.from.a + moved, b: current.from.b + moved }, root, minimum),
       );
     } else if (current.kind === 'start' || current.kind === 'end') {
       const at = Math.max(root.a, Math.min(root.b, current.scale.a + x * perPixel));
@@ -105,10 +100,10 @@ export function SwimlaneOverview({
         return showRange(
           zoomed,
           side === 'start'
-            ? { a: Math.min(at, shown.b - min), b: shown.b }
-            : { a: shown.a, b: Math.max(at, shown.a + min) },
+            ? { a: Math.min(at, shown.b - minimum), b: shown.b }
+            : { a: shown.a, b: Math.max(at, shown.a + minimum) },
           root,
-          min,
+          minimum,
         );
       });
     } else setBand({ x0: current.x0, x1: x });
@@ -122,13 +117,12 @@ export function SwimlaneOverview({
     if (current.kind !== 'draw') return;
     const at = (x: number) => current.scale.a + (x / fit) * (current.scale.b - current.scale.a);
     if (!current.moved) {
-      // A click moves the view to that point at the same zoom.
       const half = length / 2;
       const center = at(current.x0);
-      update((zoomed) => showRange(zoomed, { a: center - half, b: center + half }, root, min));
+      update((zoomed) => showRange(zoomed, { a: center - half, b: center + half }, root, minimum));
     } else {
       const x = pointerX(event, fit);
-      update((zoomed) => zoomInto(zoomed, { a: at(current.x0), b: at(x) }, root, min));
+      update((zoomed) => zoomInto(zoomed, { a: at(current.x0), b: at(x) }, root, minimum));
     }
   };
   const cancel = () => {
@@ -181,7 +175,6 @@ export function SwimlaneOverview({
       >
         <rect x={0} y={0} width={fit} height={overviewHeight} fill="transparent" />
         {(overview.a > root.a || overview.b < root.b) && (
-          // Where the strip sits in the whole range, when it shows only part of it.
           <g pointerEvents="none">
             <rect x={0} y={0} width={fit} height={3} fill={border} />
             <rect
@@ -203,8 +196,7 @@ export function SwimlaneOverview({
               ox(Math.min(overview.b, entry.u1)) - ox(Math.max(overview.a, entry.u0)),
             ),
           }))
-          // Long bars first, so short ones stay visible on top.
-          .sort((a, b) => b.width - a.width)
+          .sort(shortBarsOnTop)
           .map(({ entry, x, width }) => {
             const short = width < fit * 0.02;
             return (

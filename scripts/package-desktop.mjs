@@ -1,13 +1,11 @@
-// Builds dist/Brash.app from the installed Electron, following Electron's manual distribution layout.
-// shortcut: unsigned (ad-hoc) and Electron's icon, for this machine only; use a real packager before sharing builds.
 import { spawnSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
 const root = resolve(import.meta.dirname, '..');
 const app = join(root, 'dist/Brash.app');
-const run = (command, args) => {
-  const result = spawnSync(command, args, { stdio: 'inherit' });
+const run = (command, commandArguments) => {
+  const result = spawnSync(command, commandArguments, { stdio: 'inherit' });
   if (result.error) throw result.error;
   if (result.status !== 0) throw new Error(`${command} failed with ${result.status}`);
 };
@@ -35,11 +33,11 @@ writeFileSync(
   JSON.stringify({ name: 'brash', productName: 'Brash', version, main: 'dist/desktop/main.mjs' }),
 );
 cpSync(join(root, 'dist/desktop'), join(target, 'dist/desktop'), { recursive: true });
-// The main bundle keeps the Claude Agent SDK external; it is the only runtime package it imports.
-// Its 380 MB platform binary is left out: every SDK call passes the user's installed `claude`.
+const onlyExternalPackageOfMainBundleWithoutItsPlatformBinary =
+  'node_modules/@anthropic-ai/claude-agent-sdk';
 cpSync(
-  join(root, 'node_modules/@anthropic-ai/claude-agent-sdk'),
-  join(target, 'node_modules/@anthropic-ai/claude-agent-sdk'),
+  join(root, onlyExternalPackageOfMainBundleWithoutItsPlatformBinary),
+  join(target, onlyExternalPackageOfMainBundleWithoutItsPlatformBinary),
   { recursive: true },
 );
 
@@ -51,9 +49,10 @@ for (const [key, value] of [
   ['CFBundleShortVersionString', version],
 ])
   run('plutil', ['-replace', key, '-string', value, plist]);
-// Copied files carry extended attributes that codesign rejects.
-run('xattr', ['-cr', app]);
-run('codesign', ['--force', '--deep', '--sign', '-', app]);
+const removeExtendedAttributesThatCodesignRejects = () => run('xattr', ['-cr', app]);
+const adHocIdentityForThisMachineOnly = '-';
+removeExtendedAttributesThatCodesignRejects();
+run('codesign', ['--force', '--deep', '--sign', adHocIdentityForThisMachineOnly, app]);
 
 if (process.argv.includes('--install')) {
   rmSync('/Applications/Brash.app', { recursive: true, force: true });

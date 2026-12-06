@@ -57,14 +57,16 @@ test('streaming A2UI renders complete messages in prose order and canonical acti
   assert.equal(partial.pending, true);
   assert.deepEqual(partial.errors, []);
   assert.equal(
-    partial.blocks.some((b) => b.kind === 'text' && b.text.includes('updateComponents')),
+    partial.blocks.some(
+      (block) => block.kind === 'text' && block.text.includes('updateComponents'),
+    ),
     false,
   );
   const result = parseA2uiText(text, true);
   assert.deepEqual(result.errors, []);
   assert.equal(result.pending, false);
   assert.deepEqual(
-    result.blocks.map((b) => b.kind),
+    result.blocks.map((block) => block.kind),
     ['text', 'surface', 'text'],
   );
   assert.equal(result.blocks[1].surface.components[2].nodes[1].label, '연결 계층');
@@ -110,47 +112,47 @@ test('invalid records, references and executable/function-shaped payloads fail v
     ],
     [
       create,
-      badComponent((c) => {
-        c[1].text = { '@path': '/text' };
-        return c;
+      badComponent((componentList) => {
+        componentList[1].text = { '@path': '/text' };
+        return componentList;
       }),
     ],
     [
       create,
-      badComponent((c) => {
-        c[0].children = ['root'];
-        return c;
+      badComponent((componentList) => {
+        componentList[0].children = ['root'];
+        return componentList;
       }),
     ],
     [
       create,
-      badComponent((c) => {
-        c[0].children = ['missing'];
-        return c;
+      badComponent((componentList) => {
+        componentList[0].children = ['missing'];
+        return componentList;
       }),
     ],
     [
       create,
-      badComponent((c) => {
-        c[2].edges[0].to = 'missing';
-        return c;
+      badComponent((componentList) => {
+        componentList[2].edges[0].to = 'missing';
+        return componentList;
       }),
     ],
     [
       create,
-      badComponent((c) => {
-        c[2].nodes[1].action = {
+      badComponent((componentList) => {
+        componentList[2].nodes[1].action = {
           functionCall: { '@call': 'openUrl', args: { url: 'javascript:alert(1)' } },
         };
-        return c;
+        return componentList;
       }),
     ],
     [
       create,
-      badComponent((c) => {
-        c[1].component = 'Html';
-        c[1].html = '<script>alert(1)</script>';
-        return c;
+      badComponent((componentList) => {
+        componentList[1].component = 'Html';
+        componentList[1].html = '<script>alert(1)</script>';
+        return componentList;
       }),
     ],
     [create, create, update],
@@ -182,7 +184,7 @@ test('updates replace components, deletion removes surfaces, and fenced ordinary
   const result = parseA2uiText(wire([create, update, replacement]), true);
   assert.deepEqual(result.errors, []);
   assert.equal(
-    result.blocks[1].surface.components.find((c) => c.id === 'heading').text,
+    result.blocks[1].surface.components.find((component) => component.id === 'heading').text,
     '변경된 설명',
   );
   const unmounted = {
@@ -207,7 +209,7 @@ test('updates replace components, deletion removes surfaces, and fenced ordinary
   );
   assert.deepEqual(deleted.errors, []);
   assert.equal(
-    deleted.blocks.some((b) => b.kind === 'surface'),
+    deleted.blocks.some((block) => block.kind === 'surface'),
     false,
   );
   const literal = '````markdown\n```a2ui\nnot protocol\n```\n````';
@@ -229,8 +231,8 @@ test('catalog declares the implemented profile and finite graph bounds apply', a
     'Text',
   ]);
   const tooMany = structuredClone(components);
-  tooMany[2].nodes = Array.from({ length: 33 }, (_, i) => ({
-    id: `n${i}`,
+  tooMany[2].nodes = Array.from({ length: 33 }, (_, index) => ({
+    id: `n${index}`,
     label: 'n',
     detail: 'd',
   }));

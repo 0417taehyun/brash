@@ -21,12 +21,7 @@ export interface HistoryReader {
   evidence?(provider: HistoryProvider, id: string): Promise<HistoryEvidencePage>;
   list(provider: HistoryProvider, cursor: string | null): Promise<HistoryPage>;
   read(provider: HistoryProvider, id: string, cursor: string | null): Promise<HistoryTranscript>;
-  /**
-   * Lets `read` find a native session Brash binds a conversation to, once the record exists (Claude's
-   * session info, Codex's thread items); false when it does not.
-   */
   bind(provider: HistoryProvider, id: string): Promise<boolean>;
-  /** The record's messages in time order; a cursor from an earlier call returns only what was added. */
   timeline(
     provider: HistoryProvider,
     id: string,
@@ -82,10 +77,8 @@ export type DesktopDependencies = {
   store: SessionStore;
   workspace: DesktopWorkspace;
   newId: () => string;
-  // The Claude permission mode the user's settings start in for a folder.
   permissionDefault: (cwd: string) => Promise<{ mode: string; repoBypass: boolean }>;
   discoverProviders: () => Promise<DesktopState['providers']>;
-  // Whether a terminal has this native conversation open; omitted means it is never known to be.
   openElsewhere?: (provider: Provider, id: string) => Promise<boolean>;
   runner: ProviderRunner;
 };

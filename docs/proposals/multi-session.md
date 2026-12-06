@@ -1,6 +1,6 @@
 # Several conversations at once
 
-Status: design preview only (`src/renderer/workspace-preview.tsx`). The app has no group tabs, split panes or runs that outlive the window.
+Status: built — several conversations in one project run side by side, and runs outlive the window in the background server ([Architecture](../architecture.md)). Group tabs and split panes are a design preview only (`src/renderer/workspace-preview.tsx`).
 
 The user wants mouse-friendly management of several agents: grouped tabs, a collapsible sidebar, split panes, icons for done, failed and waiting for an answer, and optional sounds. Electron stays; any technology change waits for measurements.
 
@@ -10,15 +10,10 @@ The user wants mouse-friendly management of several agents: grouped tabs, a coll
 - Pane: a place showing a conversation, document or observation view. Two panes compare implementation and review, four give an overview, one focuses. Closing a pane detaches it; it does not delete a conversation or stop a run.
 - Drafts belong to the conversation. Groups, layouts and drafts are personal data (see [navigation and storage](navigation-storage.md)).
 
-## Running in the same project
+## Open choices
 
-The CLIs can run several conversations in one project, and so does Brash (2026-12-05): only one conversation, or two bound to one CLI session, is kept to one turn at a time. The composer says when another conversation is running in the same folder. Earlier the user preferred a warning with choices: continue in the same folder, use a separate worktree, or start after the current run; the worktree choice is not built. A warning cannot prevent conflicts, since the files a run will touch are unknown in advance. Creating a worktree is an explicit file operation, and accepting a warning never relaxes tool approvals.
-
-## Runs that outlive the window
-
-The user wants work to continue after the window closes. Today closing quits and cancels runs. Closing a view, stopping a run and quitting the app need separate meanings, and renderer reloads, window close, force quit and sleep or restart are different guarantees.
-
-Status comes from confirmed results and valid interaction IDs. Idle or silence is never success (Unseen Completion: finished but not yet seen by the user). Run state and unread notifications are separate; clicking a notification navigates, it never answers an approval. Real notifications need dedupe, permission, do-not-disturb, batching and expired requests.
+- When another conversation runs in the same folder, the user once preferred choices: continue there, use a separate worktree, or start after the current run. The worktree choice is not built; a warning cannot prevent conflicts, and accepting one never relaxes tool approvals.
+- Status comes from confirmed results and valid interaction IDs; idle or silence is never success. Clicking a notification navigates, it never answers an approval.
 
 ## Performance
 

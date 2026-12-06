@@ -224,7 +224,6 @@ function Explanation({
   );
 }
 
-/** One answer per row; pressing a card sends it as the user's reply. */
 function ChoiceList({
   component,
   canSend,
@@ -351,7 +350,6 @@ export function A2uiReply({
   sessionId: string;
   bridge: DesktopBridge;
   canSend: boolean;
-  // The conversation's current composer choice; '' follows the user's settings.
   permissionMode: PermissionMode | '';
 }) {
   useLocale();
@@ -386,7 +384,6 @@ export function A2uiReply({
               });
             }}
             onReply={async (text) => {
-              // An ordinary user message to the agent that asked, not an explanation-only A2UI action.
               await bridge.send({
                 sessionId,
                 text,

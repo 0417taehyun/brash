@@ -9,13 +9,13 @@ import { hostProtocol, parseHostMessage } from '../contracts/host.js';
 import type { HostBusy, HostMethod } from '../contracts/host.js';
 import type { DesktopState } from '../contracts/desktop.js';
 
-/** The background server's files in the user data folder. */
-export function hostPaths(dataDir: string) {
-  const folder = join(dataDir, 'host');
+const macosSocketPathBytesIncludingClosingNul = 104;
+
+export function hostPaths(dataDirectory: string) {
+  const folder = join(dataDirectory, 'host');
   const socket = join(folder, 'socket');
   const bytes = Buffer.byteLength(socket);
-  // macOS keeps a socket path in 104 bytes, its closing NUL included.
-  if (bytes >= 104)
+  if (bytes >= macosSocketPathBytesIncludingClosingNul)
     throw new Error(
       `백그라운드 서버 소켓 경로가 macOS 한도(104바이트)를 넘습니다: ${socket} (${bytes}바이트). 사용자 데이터 폴더(BRASH_DATA_DIR)를 더 짧은 경로로 옮기세요.`,
     );
@@ -28,19 +28,19 @@ export function hostPaths(dataDir: string) {
   };
 }
 
-/** Names a server build by its bundle's content, so a rebuilt or updated app tells it apart. */
 export function buildOf(file: string): string {
   return createHash('sha256').update(readFileSync(file)).digest('hex').slice(0, 16);
 }
 
-/** The pid of the live server holding the lock; null when no lock or a dead server's lock. */
-export function liveLockPid(lock: string): number | null {
+export function liveLockProcessId(lock: string): number | null {
   try {
-    const pid = Number(readFileSync(lock, 'utf8'));
-    const bootedAt = Date.now() - uptime() * 1000;
-    // A lock written before this boot is a dead server's, even when its pid now names another process.
-    return Number.isSafeInteger(pid) && pid > 0 && statSync(lock).mtimeMs > bootedAt && alive(pid)
-      ? pid
+    const processId = Number(readFileSync(lock, 'utf8'));
+    const machineBootedAt = Date.now() - uptime() * 1000;
+    return Number.isSafeInteger(processId) &&
+      processId > 0 &&
+      statSync(lock).mtimeMs > machineBootedAt &&
+      alive(processId)
+      ? processId
       : null;
   } catch {
     return null;
@@ -51,20 +51,18 @@ export type HostConnection = {
   protocol: string;
   build: string;
   busy: HostBusy;
-  /** The whole state when the server joined; null from a server of another major version. */
   state: DesktopState | null;
-  call(method: HostMethod, ...args: unknown[]): Promise<unknown>;
+  call(method: HostMethod, ...callArguments: unknown[]): Promise<unknown>;
   close(): void;
   closed: Promise<void>;
 };
 
-/** Joins the running background server; rejects when none answers or it turns the app away. */
 export function connectHost(
-  dataDir: string,
+  dataDirectory: string,
   options: { onState?: (state: DesktopState) => void; protocol?: string; token?: string } = {},
 ): Promise<HostConnection> {
   return new Promise((resolve, reject) => {
-    const paths = hostPaths(dataDir);
+    const paths = hostPaths(dataDirectory);
     let token: string;
     try {
       token = options.token ?? readFileSync(paths.token, 'utf8');
@@ -100,7 +98,7 @@ export function connectHost(
             build: message.build,
             busy: message.busy,
             state: message.state,
-            call: (method, ...args) =>
+            call: (method, ...callArguments) =>
               new Promise((settle, fail) => {
                 if (socket.destroyed || !socket.writable) {
                   fail(new Error('백그라운드 서버와 연결이 끊겼습니다.'));
@@ -108,7 +106,9 @@ export function connectHost(
                 }
                 const id = ++next;
                 calls.set(id, { resolve: settle, reject: fail });
-                socket.write(JSON.stringify({ type: 'call', id, method, args }) + '\n');
+                socket.write(
+                  JSON.stringify({ type: 'call', id, method, args: callArguments }) + '\n',
+                );
               }),
             close: () => socket.end(),
             closed,

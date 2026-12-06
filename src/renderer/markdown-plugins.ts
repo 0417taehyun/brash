@@ -6,12 +6,7 @@ import {
 
 const cjk = /[\p{Script=Hangul}\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u;
 
-/**
- * CommonMark cannot close `**` between punctuation and a letter, so `**"인용"**입니다`
- * stays literal. Bold such a leftover run when a CJK letter touches it; code stays as written.
- * shortcut: bold wrapping inline code or a link (`**`코드`**를`) is not covered; walk sibling nodes if it matters.
- */
-const cjkStrong = createMarkdownPlugin({
+const boldNextToCjkLetters = createMarkdownPlugin({
   name: 'cjk-strong',
   apiVersion: 1,
   transform: createMarkdownTextTransform({
@@ -25,7 +20,5 @@ const cjkStrong = createMarkdownPlugin({
   }),
 });
 
-/** For agent replies. */
-export const markdownPlugins = [cjkStrong];
-/** For what a person typed: their single line breaks stay. */
-export const userMarkdownPlugins = [markdownSoftBreaksPlugin, cjkStrong];
+export const markdownPlugins = [boldNextToCjkLetters];
+export const userMarkdownPlugins = [markdownSoftBreaksPlugin, boldNextToCjkLetters];

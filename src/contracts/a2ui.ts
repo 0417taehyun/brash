@@ -181,7 +181,6 @@ function completeTree(surface: A2uiSurface): boolean {
     visited.add(key);
   };
   visit('root', 0);
-  // Check unmounted components too so a later update cannot reveal a hidden cyclic tree.
   for (const key of entries.keys()) visit(key, 0);
   const pending = ['root'];
   let expanded = 0;

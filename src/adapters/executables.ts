@@ -4,7 +4,7 @@ import { join, delimiter } from 'node:path';
 import { homedir } from 'node:os';
 import type { DesktopState } from '../contracts/desktop.js';
 export async function discoverProviders(): Promise<DesktopState['providers']> {
-  const dirs = Array.from(
+  const directories = Array.from(
     new Set(
       [
         ...(process.env.PATH ?? '').split(delimiter),
@@ -16,8 +16,8 @@ export async function discoverProviders(): Promise<DesktopState['providers']> {
   );
   return Promise.all(
     (['claude', 'codex'] as const).map(async (id) => {
-      for (const dir of dirs) {
-        const executable = join(dir, id);
+      for (const directory of directories) {
+        const executable = join(directory, id);
         try {
           await access(executable, constants.X_OK);
           return { id, available: true, executable };

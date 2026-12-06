@@ -4,8 +4,7 @@ import { resolve } from 'node:path';
 import { mkdirSync } from 'node:fs';
 const target = process.env.BRASH_PREVIEW_DIR ?? resolve(homedir(), '.claude/visuals/brash');
 mkdirSync(target, { recursive: true });
-// Every labelled design preview, so CI also proves each one still builds.
-const previews = [
+const everyLabelledPreview = [
   ['design-preview.tsx', 'prototypes.html', 'Bring out of a Shell · 다섯 가지 작업 공간'],
   [
     'observability-preview.tsx',
@@ -19,7 +18,7 @@ const previews = [
     'Brash · Session groups and split workspace',
   ],
 ];
-for (const [source, out, title] of previews) {
+for (const [source, out, title] of everyLabelledPreview) {
   const result = spawnSync(
     process.execPath,
     [

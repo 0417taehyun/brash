@@ -40,9 +40,10 @@ To remove this block, run `astryx init --remove-agents`, which removes it from t
 
 ## Project engineering rules
 
-Rules live in tools: `tsconfig.json` (strict), `eslint.config.mjs` (no `any`, no type assertions, no inline disables, Astryx and naming rules), Prettier, `.dependency-cruiser.cjs` and `npm run theme:check`. `npm run check` runs them all with tests and builds; run it before handoff, and `npm run preview:export` when a preview changes. What tools cannot check:
+Rules live in tools: `tsconfig.json` (strict), `eslint.config.mjs` (no `any`, no type assertions, no inline disables, no comments, no abbreviated names, Astryx and naming rules), Prettier, `.dependency-cruiser.cjs` and `npm run theme:check`. `npm run check` runs them all with tests and builds; run it before handoff, and `npm run preview:export` when a preview changes. What tools cannot check:
 
-- Read `docs/architecture.md` and `GLOSSARY.md` before changing code. Relax a lint or dependency rule only in its config file, scoped to the files that need it, with the reason in a comment; a boundary change also needs a failing example in `tests/architecture.test.mjs`.
+- Before changing code, read the parts of `docs/architecture.md` and `GLOSSARY.md` that cover it. Code explains itself through names; it has no comments. Relax a lint or dependency rule only in its config file, scoped to the files that need it, with the reason in the name of that file list or in the rule's `comment` field; a boundary change also needs a failing example in `tests/architecture.test.mjs`.
+- Markdown keeps only current, needed facts: replace stale lines instead of adding new ones, and keep each file short.
 - Prefer a lint or dependency rule over a test when a rule can block the mistake. Test only logic at a stable public boundary. Tests never touch user workspaces, real credentials, the network or a model.
 - Never report a failed, cancelled or unknown result as success: a cancel request is not a confirmed stop, and unknown usage is not zero. Do not claim CI, browser QA or a real run passed when only local checks ran; Provider behaviour and Electron runtime security need a real macOS run.
 - Colour is never the only sign of a state, and loading, failure, cancelled and empty states are part of every flow.

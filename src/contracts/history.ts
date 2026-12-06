@@ -16,7 +16,6 @@ export type HistoryMessage = {
   id: string;
   role: 'user' | 'assistant' | 'notice';
   text: string;
-  /** Claude Code injected this user message to continue a compacted conversation. */
   isCompactSummary?: true;
 };
 export type HistoryTranscript = {
@@ -25,28 +24,17 @@ export type HistoryTranscript = {
   nextCursor: string | null;
   notices: string[];
 };
-/** A message of the native record, placed in time for one timeline with the Brash conversation. */
 export type HistoryTimelineMessage = HistoryMessage & {
-  /** The row's time; a row without one takes the time of the row before it. */
   at: string;
-  /** Claude Code's `entrypoint` (`cli` is a terminal); null when the record has none (Codex). */
   entrypoint: string | null;
 };
-/**
- * Where the renderer's copy of a timeline ends: the read's generation and how many messages it holds.
- * `earlier` asks for the part of the record before the first message instead of what was added.
- */
 export type HistoryTimelineCursor = { generation: string; count: number; earlier?: boolean };
 export type HistoryTimeline = {
-  /** Changes when the messages before the cursor changed: the record read again, or an earlier part added. */
   generation: string;
-  /** Index of `messages[0]` in the whole timeline: 0 replaces, more appends. */
   start: number;
   messages: HistoryTimelineMessage[];
-  /** The record has a part before `messages[0]` not read yet. */
   hasEarlier: boolean;
   notices: string[];
-  /** A terminal has this conversation open, so Brash does not send to it. */
   openElsewhere: boolean;
 };
 function record(value: unknown): value is Record<string, unknown> {

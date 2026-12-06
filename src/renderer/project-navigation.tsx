@@ -28,7 +28,7 @@ import {
   navigationEntries,
 } from './navigation-model.js';
 import type { NavigationEntry } from './navigation-model.js';
-import { useLocale } from './locale.js';
+import { t, useLocale } from './locale.js';
 import { productName, productShortName } from './product.js';
 
 const providers: Provider[] = ['claude', 'codex'];
@@ -58,16 +58,14 @@ export function ProjectNavigation({
   onHistory: (session: HistorySession) => void;
   onOpenProject: () => void;
   onNewConversation: (source: HandoffSource) => void;
-  /** Sessions with unsent text in the composer. */
   drafted: string[];
   canOpenProject: boolean;
   busy: boolean;
 }) {
-  const { locale, t } = useLocale();
+  const { locale } = useLocale();
   const entries = useMemo(
     () =>
       navigationEntries(
-        // An unsent new conversation is listed only while open or holding text, so none pile up.
         sessions.filter(
           (session) =>
             !isUnsent(session) || session.id === activeAppId || drafted.includes(session.id),
@@ -114,15 +112,18 @@ export function ProjectNavigation({
   const visible = filterNavigation(entries, path, query, provider);
   const days = [...new Set(visible.map((entry) => navigationDay(entry.at)))];
   const unsent = new Set(sessions.filter(isUnsent).map((session) => session.id));
-  // The project's newest conversation names it; the main process reads the folder itself.
-  const anchor =
+  const newestInProject =
     path === null
       ? undefined
       : entries.find((entry) => projectKey(entry.projectPath) === currentProject);
-  const newSource: HandoffSource | null = anchor?.appSessionId
-    ? { kind: 'session', id: anchor.appSessionId }
-    : anchor?.history
-      ? { kind: 'history', provider: anchor.history.provider, id: anchor.history.id }
+  const newSource: HandoffSource | null = newestInProject?.appSessionId
+    ? { kind: 'session', id: newestInProject.appSessionId }
+    : newestInProject?.history
+      ? {
+          kind: 'history',
+          provider: newestInProject.history.provider,
+          id: newestInProject.history.id,
+        }
       : null;
   const mac = navigator.userAgent.includes('Mac');
   const newLabel = newSource

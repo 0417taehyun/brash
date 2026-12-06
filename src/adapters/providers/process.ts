@@ -3,10 +3,10 @@ import type { ChildProcessWithoutNullStreams, SpawnOptions } from 'node:child_pr
 
 export function spawnGroup(
   command: string,
-  args: string[],
+  commandArguments: string[],
   options: SpawnOptions,
 ): ChildProcessWithoutNullStreams {
-  return spawn(command, args, {
+  return spawn(command, commandArguments, {
     ...options,
     stdio: ['pipe', 'pipe', 'pipe'],
     detached: process.platform !== 'win32',

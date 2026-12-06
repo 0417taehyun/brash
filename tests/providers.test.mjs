@@ -7,9 +7,9 @@ import { pathToFileURL } from 'node:url';
 import { build } from 'esbuild';
 
 async function fixture(mode, run) {
-  const dir = await mkdtemp(path.join(tmpdir(), 'brash-provider-test-'));
+  const directory = await mkdtemp(path.join(tmpdir(), 'brash-provider-test-'));
   try {
-    const bundle = path.join(dir, 'codex.mjs');
+    const bundle = path.join(directory, 'codex.mjs');
     await build({
       entryPoints: ['src/adapters/providers/codex.ts'],
       bundle: true,
@@ -17,17 +17,17 @@ async function fixture(mode, run) {
       format: 'esm',
       outfile: bundle,
     });
-    const executable = path.join(dir, 'codex');
+    const executable = path.join(directory, 'codex');
     await writeFile(
       executable,
-      `#!${process.execPath}\n${mode === 'shared' ? `(${fakeProxy})()` : fakeServer(mode)}`,
+      `#!${process.execPath}\n${mode === 'shared' ? `(${fakeWebSocketDaemon})()` : fakeServer(mode)}`,
     );
     await chmod(executable, 0o700);
     const { runCodex } = await import(pathToFileURL(bundle).href);
-    await writeFile(path.join(dir, 'index.html'), '<h1>Review fixture</h1>');
-    await run({ dir, executable, runCodex });
+    await writeFile(path.join(directory, 'index.html'), '<h1>Review fixture</h1>');
+    await run({ dir: directory, executable, runCodex });
   } finally {
-    await rm(dir, { recursive: true, force: true });
+    await rm(directory, { recursive: true, force: true });
   }
 }
 function fakeServer(mode) {
@@ -48,10 +48,7 @@ if(m.id===99&&!m.method){fs.writeFileSync('answer.json',JSON.stringify(m.result)
 if(m.method==='turn/interrupt'){send({id:m.id,result:{}});send({method:'turn/completed',params:{turn:{status:'interrupted'}}})}
 });`;
 }
-// The Codex daemon behind `codex app-server proxy`, which speaks WebSocket over stdio. The first
-// connection queues Brash's message behind the terminal's turn, then dies after a ping; the second
-// answers from the thread's record.
-function fakeProxy() {
+function fakeWebSocketDaemon() {
   const fs = require('node:fs');
   if (process.argv[4] === 'version') {
     process.stdout.write(JSON.stringify({ status: 'running' }) + '\n');
@@ -67,25 +64,24 @@ function fakeProxy() {
       body,
     ]);
   const send = (message) => process.stdout.write(frame(1, Buffer.from(JSON.stringify(message))));
-  const receive = (m) => {
-    fs.appendFileSync('methods.txt', `${m.method}\n`);
-    const threadId = m.params?.threadId;
-    if (m.method === 'initialize') send({ id: m.id, result: {} });
-    if (m.method === 'thread/resume')
+  const receive = (incoming) => {
+    fs.appendFileSync('methods.txt', `${incoming.method}\n`);
+    const threadId = incoming.params?.threadId;
+    if (incoming.method === 'initialize') send({ id: incoming.id, result: {} });
+    if (incoming.method === 'thread/resume')
       send({
-        id: m.id,
+        id: incoming.id,
         result: {
           thread: { id: threadId, status: { type: connection === 1 ? 'active' : 'idle' } },
         },
       });
-    if (m.method === 'thread/queue/add') {
-      const clientId = m.params.clientUserMessageId;
+    if (incoming.method === 'thread/queue/add') {
+      const clientId = incoming.params.clientUserMessageId;
       send({
-        id: m.id,
+        id: incoming.id,
         result: { queuedSubmission: { id: 'queued-1', clientUserMessageId: clientId } },
       });
       setTimeout(() => {
-        // The terminal's turn is not Brash's; the queued message then starts its own turn.
         send({
           method: 'item/agentMessage/delta',
           params: { threadId, turnId: 'terminal', itemId: 't', delta: 'terminal' },
@@ -98,19 +94,22 @@ function fakeProxy() {
           method: 'item/started',
           params: { threadId, turnId: 'brash', item: { type: 'userMessage', id: 'u', clientId } },
         });
-        // Another client answers this approval first.
+        const approvalAnotherClientAnswersFirst = 7;
         send({
-          id: 7,
+          id: approvalAnotherClientAnswersFirst,
           method: 'item/commandExecution/requestApproval',
           params: { threadId, turnId: 'brash', itemId: 'c', command: 'touch x' },
         });
-        send({ method: 'serverRequest/resolved', params: { threadId, requestId: 7 } });
+        send({
+          method: 'serverRequest/resolved',
+          params: { threadId, requestId: approvalAnotherClientAnswersFirst },
+        });
         process.stdout.write(frame(9, Buffer.from('beat')));
       }, 50);
     }
-    if (m.method === 'thread/turns/list')
+    if (incoming.method === 'thread/turns/list')
       send({
-        id: m.id,
+        id: incoming.id,
         result: {
           data: [
             {
@@ -171,30 +170,30 @@ function input(executable, cwd, overrides = {}) {
 }
 
 test('read-only reviewer denies writes without exposing approval UI and reports real counters', async () =>
-  fixture('approval', async ({ dir, executable, runCodex }) => {
+  fixture('approval', async ({ dir: directory, executable, runCodex }) => {
     const events = [];
     const result = await runCodex(
-      input(executable, dir, { readOnly: true, onEvent: (event) => events.push(event) }),
+      input(executable, directory, { readOnly: true, onEvent: (event) => events.push(event) }),
     );
     const { readFile } = await import('node:fs/promises');
-    assert.deepEqual(JSON.parse(await readFile(path.join(dir, 'answer.json'), 'utf8')), {
+    assert.deepEqual(JSON.parse(await readFile(path.join(directory, 'answer.json'), 'utf8')), {
       decision: 'decline',
     });
-    const policy = JSON.parse(await readFile(path.join(dir, 'policy.json'), 'utf8'));
+    const policy = JSON.parse(await readFile(path.join(directory, 'policy.json'), 'utf8'));
     assert.equal(policy.sandbox, 'read-only');
     assert.equal(policy.approvalPolicy, 'never');
     assert.deepEqual(policy.environments, []);
-    const argv = JSON.parse(await readFile(path.join(dir, 'argv.json'), 'utf8'));
+    const argv = JSON.parse(await readFile(path.join(directory, 'argv.json'), 'utf8'));
     assert.ok(argv.includes('features.hooks=false'));
-    const turn = JSON.parse(await readFile(path.join(dir, 'turn.json'), 'utf8'));
+    const turn = JSON.parse(await readFile(path.join(directory, 'turn.json'), 'utf8'));
     assert.ok(turn.input[0].text.includes('<h1>Review fixture</h1>'));
     assert.deepEqual(result, { status: 'completed', text: 'done' });
-    assert.ok(events.some((e) => e.type === 'usage' && e.usage.inputTokens === 12));
+    assert.ok(events.some((event) => event.type === 'usage' && event.usage.inputTokens === 12));
   }));
 test('native question preserves ids and sends user-selected answers', async () =>
-  fixture('question', async ({ dir, executable, runCodex }) => {
+  fixture('question', async ({ dir: directory, executable, runCodex }) => {
     await runCodex(
-      input(executable, dir, {
+      input(executable, directory, {
         interact: async (request) => {
           assert.equal(request.questions[0].id, 'q1');
           return { requestId: request.id, answers: { q1: ['Beta'] } };
@@ -202,21 +201,21 @@ test('native question preserves ids and sends user-selected answers', async () =
       }),
     );
     const { readFile } = await import('node:fs/promises');
-    assert.deepEqual(JSON.parse(await readFile(path.join(dir, 'answer.json'), 'utf8')), {
+    assert.deepEqual(JSON.parse(await readFile(path.join(directory, 'answer.json'), 'utf8')), {
       answers: { q1: { answers: ['Beta'] } },
     });
   }));
 test('Codex implementation runs leave sandbox, approvals, MCP and hooks to the user config', async () =>
-  fixture('question', async ({ dir, executable, runCodex }) => {
+  fixture('question', async ({ dir: directory, executable, runCodex }) => {
     await runCodex(
-      input(executable, dir, {
+      input(executable, directory, {
         interact: async (request) => ({ requestId: request.id, answers: { q1: ['Alpha'] } }),
       }),
     );
-    const policy = JSON.parse(await readFile(path.join(dir, 'policy.json'), 'utf8'));
+    const policy = JSON.parse(await readFile(path.join(directory, 'policy.json'), 'utf8'));
     for (const key of ['sandbox', 'approvalPolicy', 'developerInstructions', 'config'])
       assert.equal(policy[key], undefined, key);
-    assert.deepEqual(JSON.parse(await readFile(path.join(dir, 'argv.json'), 'utf8')), [
+    assert.deepEqual(JSON.parse(await readFile(path.join(directory, 'argv.json'), 'utf8')), [
       'app-server',
       '--stdio',
     ]);
@@ -226,10 +225,10 @@ for (const [mode, expected] of [
   ['elicitation', { action: 'accept', content: {} }],
 ])
   test(`Codex ${mode} request reaches the host approval`, async () =>
-    fixture(mode, async ({ dir, executable, runCodex }) => {
+    fixture(mode, async ({ dir: directory, executable, runCodex }) => {
       const details = [];
       await runCodex(
-        input(executable, dir, {
+        input(executable, directory, {
           interact: async (request) => {
             details.push(request.detail);
             return { requestId: request.id, decision: 'allow' };
@@ -237,11 +236,14 @@ for (const [mode, expected] of [
         }),
       );
       assert.match(details.join(), /needs network|Allow docs search/);
-      assert.deepEqual(JSON.parse(await readFile(path.join(dir, 'answer.json'), 'utf8')), expected);
+      assert.deepEqual(
+        JSON.parse(await readFile(path.join(directory, 'answer.json'), 'utf8')),
+        expected,
+      );
     }));
 test('explanation-only action runs in an empty workspace without reading a snapshot and declines writes', async () =>
-  fixture('approval', async ({ dir, executable, runCodex }) => {
-    const empty = path.join(dir, 'empty');
+  fixture('approval', async ({ dir: directory, executable, runCodex }) => {
+    const empty = path.join(directory, 'empty');
     await mkdir(empty);
     const result = await runCodex(
       input(executable, empty, { readOnly: true, explanationOnly: true }),
@@ -258,9 +260,9 @@ test('explanation-only action runs in an empty workspace without reading a snaps
     });
   }));
 test('Claude explanation mode exposes no tools and denies every tool callback', async () => {
-  const dir = await mkdtemp(path.join(tmpdir(), 'brash-claude-explanation-'));
+  const directory = await mkdtemp(path.join(tmpdir(), 'brash-claude-explanation-'));
   try {
-    const bundle = path.join(dir, 'claude.mjs');
+    const bundle = path.join(directory, 'claude.mjs');
     await build({
       entryPoints: ['src/adapters/providers/claude.ts'],
       bundle: true,
@@ -300,7 +302,7 @@ test('Claude explanation mode exposes no tools and denies every tool callback', 
     });
     const { runClaude } = await import(pathToFileURL(bundle).href);
     const result = await runClaude(
-      input('/not-executed', dir, {
+      input('/not-executed', directory, {
         provider: 'claude',
         readOnly: true,
         explanationOnly: true,
@@ -308,18 +310,18 @@ test('Claude explanation mode exposes no tools and denies every tool callback', 
     );
     assert.deepEqual(result, { status: 'completed', text: 'Explanation' });
   } finally {
-    await rm(dir, { recursive: true, force: true });
+    await rm(directory, { recursive: true, force: true });
   }
 });
 test('invalid protocol never becomes a successful run', async () =>
-  fixture('invalid', async ({ dir, executable, runCodex }) => {
-    await assert.rejects(runCodex(input(executable, dir)), /invalid JSON/);
+  fixture('invalid', async ({ dir: directory, executable, runCodex }) => {
+    await assert.rejects(runCodex(input(executable, directory)), /invalid JSON/);
   }));
 test('cancel requests turn interruption and returns cancelled rather than completed', async () =>
-  fixture('cancel', async ({ dir, executable, runCodex }) => {
+  fixture('cancel', async ({ dir: directory, executable, runCodex }) => {
     const controller = new AbortController();
     const result = await runCodex(
-      input(executable, dir, {
+      input(executable, directory, {
         signal: controller.signal,
         onEvent: (event) => {
           if (event.type === 'replaceText') controller.abort();
@@ -330,17 +332,17 @@ test('cancel requests turn interruption and returns cancelled rather than comple
   }));
 
 test('review snapshot refuses symlinks before starting the provider', async () =>
-  fixture('approval', async ({ dir, executable, runCodex }) => {
+  fixture('approval', async ({ dir: directory, executable, runCodex }) => {
     const { symlink } = await import('node:fs/promises');
-    await symlink('/etc/hosts', path.join(dir, 'escape.txt'));
-    await assert.rejects(runCodex(input(executable, dir, { readOnly: true })), /symlink/);
+    await symlink('/etc/hosts', path.join(directory, 'escape.txt'));
+    await assert.rejects(runCodex(input(executable, directory, { readOnly: true })), /symlink/);
   }));
 
 test('file change approval names the exact item paths and diff before accepting', async () =>
-  fixture('file-details', async ({ dir, executable, runCodex }) => {
+  fixture('file-details', async ({ dir: directory, executable, runCodex }) => {
     let shown = false;
     await runCodex(
-      input(executable, dir, {
+      input(executable, directory, {
         interact: async (request) => {
           assert.equal(request.kind, 'approval');
           assert.match(request.detail, /index\.html/);
@@ -353,16 +355,16 @@ test('file change approval names the exact item paths and diff before accepting'
     );
     assert.equal(shown, true);
     const { readFile } = await import('node:fs/promises');
-    assert.deepEqual(JSON.parse(await readFile(path.join(dir, 'answer.json'), 'utf8')), {
+    assert.deepEqual(JSON.parse(await readFile(path.join(directory, 'answer.json'), 'utf8')), {
       decision: 'accept',
     });
   }));
 test('file change approval fails closed when its item changes are unavailable', async () =>
-  fixture('file-missing', async ({ dir, executable, runCodex }) => {
+  fixture('file-missing', async ({ dir: directory, executable, runCodex }) => {
     let prompted = false;
     await assert.rejects(
       runCodex(
-        input(executable, dir, {
+        input(executable, directory, {
           interact: async (request) => {
             prompted = true;
             return { requestId: request.id, decision: 'allow' };
@@ -376,9 +378,9 @@ test('file change approval fails closed when its item changes are unavailable', 
 
 const nativeId = '00000000-0000-4000-8000-000000000001';
 test('Codex native resume uses stored identity and retains explanation capability limits', async () =>
-  fixture('resume', async ({ dir, executable, runCodex }) => {
+  fixture('resume', async ({ dir: directory, executable, runCodex }) => {
     await runCodex(
-      input(executable, dir, {
+      input(executable, directory, {
         resumeSessionId: nativeId,
         model: 'runtime-selected-model',
         effort: 'ultra',
@@ -387,38 +389,38 @@ test('Codex native resume uses stored identity and retains explanation capabilit
         interact: async (request) => ({ requestId: request.id, answers: { q1: ['Alpha'] } }),
       }),
     );
-    const methods = await readFile(path.join(dir, 'methods.txt'), 'utf8');
+    const methods = await readFile(path.join(directory, 'methods.txt'), 'utf8');
     assert.match(methods, /thread\/resume/);
     assert.doesNotMatch(methods, /thread\/start/);
-    const policy = JSON.parse(await readFile(path.join(dir, 'policy.json'), 'utf8'));
+    const policy = JSON.parse(await readFile(path.join(directory, 'policy.json'), 'utf8'));
     assert.equal(policy.threadId, nativeId);
     assert.equal(policy.model, 'runtime-selected-model');
-    assert.equal(policy.cwd, dir);
+    assert.equal(policy.cwd, directory);
     assert.equal(policy.sandbox, 'read-only');
     assert.equal(policy.approvalPolicy, 'never');
     assert.equal(policy.ephemeral, undefined);
     assert.equal(policy.environments, undefined);
-    const turn = JSON.parse(await readFile(path.join(dir, 'turn.json'), 'utf8'));
+    const turn = JSON.parse(await readFile(path.join(directory, 'turn.json'), 'utf8'));
     assert.equal(turn.threadId, nativeId);
     assert.equal(turn.model, 'runtime-selected-model');
     assert.equal(turn.effort, 'ultra');
     assert.deepEqual(turn.environments, []);
   }));
 test('Codex resume identity mismatch fails before starting a turn', async () =>
-  fixture('resume-wrong', async ({ dir, executable, runCodex }) => {
+  fixture('resume-wrong', async ({ dir: directory, executable, runCodex }) => {
     await assert.rejects(
-      runCodex(input(executable, dir, { resumeSessionId: nativeId })),
+      runCodex(input(executable, directory, { resumeSessionId: nativeId })),
       /identity|세션/,
     );
-    assert.doesNotMatch(await readFile(path.join(dir, 'methods.txt'), 'utf8'), /turn\/start/);
+    assert.doesNotMatch(await readFile(path.join(directory, 'methods.txt'), 'utf8'), /turn\/start/);
   }));
 
-test('Claude native resume preserves session identity and persistence without a silent fork', async (t) => {
+test('Claude native resume preserves session identity and persistence without a silent fork', async (context) => {
   for (const mismatch of [false, true])
-    await t.test(mismatch ? 'identity mismatch' : 'same native session', async () => {
-      const dir = await mkdtemp(path.join(tmpdir(), 'brash-claude-resume-'));
+    await context.test(mismatch ? 'identity mismatch' : 'same native session', async () => {
+      const directory = await mkdtemp(path.join(tmpdir(), 'brash-claude-resume-'));
       try {
-        const bundle = path.join(dir, 'claude.mjs');
+        const bundle = path.join(directory, 'claude.mjs');
         await build({
           entryPoints: ['src/adapters/providers/claude.ts'],
           bundle: true,
@@ -442,7 +444,7 @@ test('Claude native resume preserves session identity and persistence without a 
               assert.equal(options.effort, 'max');
               assert.equal(options.persistSession, true);
               assert.equal(options.forkSession, false);
-              assert.equal(options.cwd, ${JSON.stringify(dir)});
+              assert.equal(options.cwd, ${JSON.stringify(directory)});
               return {
                 async *[Symbol.asyncIterator]() {
                   const before = await options.canUseTool('Read', {}, {signal: new AbortController().signal});
@@ -463,7 +465,7 @@ test('Claude native resume preserves session identity and persistence without a 
         const { runClaude } = await import(pathToFileURL(bundle).href);
         let asked = false;
         const run = runClaude(
-          input('/not-executed', dir, {
+          input('/not-executed', directory, {
             provider: 'claude',
             resumeSessionId: nativeId,
             model: 'runtime-selected-model',
@@ -479,19 +481,21 @@ test('Claude native resume preserves session identity and persistence without a 
         else assert.deepEqual(await run, { status: 'completed', text: 'Native response' });
         assert.equal(asked, true);
         await assert.rejects(
-          runClaude(input('/not-executed', dir, { provider: 'claude', effort: 'unsupported' })),
+          runClaude(
+            input('/not-executed', directory, { provider: 'claude', effort: 'unsupported' }),
+          ),
           /Unsupported Claude effort/,
         );
       } finally {
-        await rm(dir, { recursive: true, force: true });
+        await rm(directory, { recursive: true, force: true });
       }
     });
 });
 
 test('a Claude turn ends at its own end while a background task runs, and the process takes the next turns', async () => {
-  const dir = await mkdtemp(path.join(tmpdir(), 'brash-claude-background-'));
+  const directory = await mkdtemp(path.join(tmpdir(), 'brash-claude-background-'));
   try {
-    const bundle = path.join(dir, 'claude-background.mjs');
+    const bundle = path.join(directory, 'claude-background.mjs');
     await build({
       entryPoints: ['src/adapters/providers/claude.ts'],
       bundle: true,
@@ -543,9 +547,9 @@ test('a Claude turn ends at its own end while a background task runs, and the pr
     });
     globalThis.background = { processes: 0 };
     const { runClaude } = await import(pathToFileURL(bundle).href);
-    const followed = [];
+    const runsClaudeStartedByItself = [];
     const followUp = (turn) =>
-      followed.push(
+      runsClaudeStartedByItself.push(
         turn({
           signal: new AbortController().signal,
           onEvent: () => {},
@@ -553,43 +557,44 @@ test('a Claude turn ends at its own end while a background task runs, and the pr
         }),
       );
     const claude = { provider: 'claude', resumeSessionId: nativeId, followUp };
-    const firstEvents = [];
-    // The first turn ends at its own end, though the task it started still runs.
+    const eventsOfTheRunThatCalledTheAgent = [];
     assert.deepEqual(
       await runClaude(
-        input('/not-executed', dir, { ...claude, onEvent: (event) => firstEvents.push(event) }),
+        input('/not-executed', directory, {
+          ...claude,
+          onEvent: (event) => eventsOfTheRunThatCalledTheAgent.push(event),
+        }),
       ),
       {
         status: 'completed',
         text: 'STARTED',
       },
     );
-    // The next message joins the same process instead of resuming the session in a second one.
-    assert.deepEqual(await runClaude(input('/not-executed', dir, { ...claude, prompt: 'next' })), {
-      status: 'completed',
-      text: 'SECOND',
-    });
+    assert.deepEqual(
+      await runClaude(input('/not-executed', directory, { ...claude, prompt: 'next' })),
+      {
+        status: 'completed',
+        text: 'SECOND',
+      },
+    );
     assert.equal(globalThis.background.second, 'next');
-    // The task's notice starts a turn Claude takes by itself, in a run of its own.
     await new Promise((resolve) => setTimeout(resolve, 20));
-    assert.equal(followed.length, 1);
-    assert.deepEqual(await followed[0], { status: 'completed', text: 'DONE' });
-    // With no task left, the input closes and the CLI can exit.
+    assert.equal(runsClaudeStartedByItself.length, 1);
+    assert.deepEqual(await runsClaudeStartedByItself[0], { status: 'completed', text: 'DONE' });
     assert.equal(globalThis.background.inputClosed, true);
     assert.equal(globalThis.background.processes, 1);
-    // The background agent's work joined the run that called it, not a later one.
     assert.ok(
-      firstEvents.some(
+      eventsOfTheRunThatCalledTheAgent.some(
         (event) => event.type === 'observation' && event.nativeId === 'tool:sub-read',
       ),
     );
   } finally {
-    await rm(dir, { recursive: true, force: true });
+    await rm(directory, { recursive: true, force: true });
   }
 });
 
-async function recordingClaude(dir) {
-  const bundle = path.join(dir, 'claude-recording.mjs');
+async function recordingClaude(directory) {
+  const bundle = path.join(directory, 'claude-recording.mjs');
   await build({
     entryPoints: ['src/adapters/providers/claude.ts'],
     bundle: true,
@@ -627,13 +632,13 @@ async function recordingClaude(dir) {
   return import(pathToFileURL(bundle).href);
 }
 test('Claude implementation runs follow CLI settings while reviews stay read-only', async () => {
-  const dir = await mkdtemp(path.join(tmpdir(), 'brash-claude-settings-'));
+  const directory = await mkdtemp(path.join(tmpdir(), 'brash-claude-settings-'));
   const previous = process.env.CLAUDE_CONFIG_DIR;
   try {
-    const { runClaude, claudePermissionDefault } = await recordingClaude(dir);
+    const { runClaude, claudePermissionDefault } = await recordingClaude(directory);
     const calls = (globalThis.claudeCalls = []);
-    process.env.CLAUDE_CONFIG_DIR = path.join(dir, 'user');
-    const project = path.join(dir, 'project');
+    process.env.CLAUDE_CONFIG_DIR = path.join(directory, 'user');
+    const project = path.join(directory, 'project');
     await mkdir(path.join(project, '.claude'), { recursive: true });
     await mkdir(process.env.CLAUDE_CONFIG_DIR);
     const mode = async () => (await claudePermissionDefault(project)).mode;
@@ -697,7 +702,6 @@ test('Claude implementation runs follow CLI settings while reviews stay read-onl
     assert.equal(review.options.permissionMode, 'default');
     assert.equal(review.bash, 'deny');
 
-    // A repository file cannot turn on bypass; the user's own settings can.
     await writeFile(
       path.join(project, '.claude', 'settings.json'),
       '{"permissions":{"defaultMode":"bypassPermissions"}}',
@@ -718,14 +722,14 @@ test('Claude implementation runs follow CLI settings while reviews stay read-onl
   } finally {
     if (previous === undefined) delete process.env.CLAUDE_CONFIG_DIR;
     else process.env.CLAUDE_CONFIG_DIR = previous;
-    await rm(dir, { recursive: true, force: true });
+    await rm(directory, { recursive: true, force: true });
   }
 });
 
-test('WebSocket client masks what it sends, answers pings and joins fragments', async (t) => {
-  const dir = await mkdtemp(path.join(tmpdir(), 'brash-websocket-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
-  const bundle = path.join(dir, 'websocket.mjs');
+test('WebSocket client masks what it sends, answers pings and joins fragments', async (context) => {
+  const directory = await mkdtemp(path.join(tmpdir(), 'brash-websocket-'));
+  context.after(() => rm(directory, { recursive: true, force: true }));
+  const bundle = path.join(directory, 'websocket.mjs');
   await build({
     entryPoints: ['src/adapters/providers/websocket.ts'],
     bundle: true,
@@ -745,7 +749,7 @@ test('WebSocket client masks what it sends, answers pings and joins fragments', 
     toServer,
     fromServer,
     (text) => received.push(text),
-    (e) => closed.push(e),
+    (error) => closed.push(error),
   );
   socket.send('queued before the upgrade');
   const frame = (first, body) => Buffer.concat([Buffer.from([first, body.length]), body]);
@@ -762,19 +766,18 @@ test('WebSocket client masks what it sends, answers pings and joins fragments', 
   assert.equal(socket.answersPings(), true);
   const bytes = Buffer.concat(written);
   assert.match(bytes.toString('latin1'), /^GET \/ HTTP\/1\.1\r\n[^]*Upgrade: websocket/);
-  // Decode the client's frames: every one is masked.
-  const frames = [];
+  const maskedClientFrames = [];
   for (let at = bytes.indexOf('\r\n\r\n') + 4; at < bytes.length;) {
     assert.ok(bytes[at + 1] & 0x80, 'masked');
     const length = bytes[at + 1] & 0x7f;
     const mask = bytes.subarray(at + 2, at + 6);
     const body = Buffer.from(
-      bytes.subarray(at + 6, at + 6 + length).map((b, i) => b ^ mask[i % 4]),
+      bytes.subarray(at + 6, at + 6 + length).map((byte, index) => byte ^ mask[index % 4]),
     );
-    frames.push([bytes[at] & 0x0f, body.toString()]);
+    maskedClientFrames.push([bytes[at] & 0x0f, body.toString()]);
     at += 6 + length;
   }
-  assert.deepEqual(frames, [
+  assert.deepEqual(maskedClientFrames, [
     [1, 'queued before the upgrade'],
     [10, 'beat'],
   ]);
@@ -784,7 +787,7 @@ test('WebSocket client masks what it sends, answers pings and joins fragments', 
     new PassThrough(),
     other,
     () => {},
-    (e) => refused.push(e.message),
+    (error) => refused.push(error.message),
   );
   other.write('HTTP/1.1 403 Forbidden\r\n\r\n');
   await new Promise((resolve) => setImmediate(resolve));
@@ -792,16 +795,16 @@ test('WebSocket client masks what it sends, answers pings and joins fragments', 
 });
 
 test('Codex shared server: a busy thread gets the message next, and a lost proxy reconnects', async () =>
-  fixture('shared', async ({ dir, executable, runCodex }) => {
+  fixture('shared', async ({ dir: directory, executable, runCodex }) => {
     const previous = process.env.CODEX_HOME;
-    process.env.CODEX_HOME = dir;
+    process.env.CODEX_HOME = directory;
     try {
       const events = [];
       const withdrawn = [];
       const result = await runCodex(
-        input(executable, dir, {
+        input(executable, directory, {
           resumeSessionId: nativeId,
-          onEvent: (e) => events.push(e),
+          onEvent: (event) => events.push(event),
           interact: (request, signal) =>
             new Promise((_, reject) =>
               signal.addEventListener('abort', () => {
@@ -814,13 +817,13 @@ test('Codex shared server: a busy thread gets the message next, and a lost proxy
       assert.deepEqual(withdrawn, ['touch x'], 'answered elsewhere, and Brash sent no answer');
       assert.deepEqual(result, { status: 'completed', text: 'after reconnect' });
       assert.deepEqual(
-        events.filter((e) => e.type === 'queued').map((e) => e.queued),
+        events.filter((event) => event.type === 'queued').map((event) => event.queued),
         [true, false],
       );
-      assert.ok(events.some((e) => e.type === 'tool' && /다시 연결/.test(e.label)));
-      assert.equal(await readFile(path.join(dir, 'pong.txt'), 'utf8'), 'beat');
+      assert.ok(events.some((event) => event.type === 'tool' && /다시 연결/.test(event.label)));
+      assert.equal(await readFile(path.join(directory, 'pong.txt'), 'utf8'), 'beat');
       assert.equal(
-        await readFile(path.join(dir, 'methods.txt'), 'utf8'),
+        await readFile(path.join(directory, 'methods.txt'), 'utf8'),
         'initialize\ninitialized\nthread/resume\nthread/queue/add\ninitialize\ninitialized\nthread/resume\nthread/turns/list\n',
       );
     } finally {

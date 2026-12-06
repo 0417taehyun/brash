@@ -6,7 +6,7 @@ import { Selector } from '@astryxdesign/core/Selector';
 import { Text } from '@astryxdesign/core/Text';
 import { Heading } from '@astryxdesign/core/Heading';
 import type { ArtifactContent, DesktopBridge } from '../contracts/desktop.js';
-import { useLocale } from './locale.js';
+import { t, useLocale } from './locale.js';
 import type { HistoryEvidence } from '../contracts/history-evidence.js';
 
 const opened = new Map<string, ArtifactContent>();
@@ -28,7 +28,7 @@ export function DocumentViewer({
   bridge: DesktopBridge;
   onRefresh: () => void;
 }) {
-  const { t, locale } = useLocale();
+  const { locale } = useLocale();
   const [external, setExternal] = useState(() => opened.get(identity));
   const [selected, setSelected] = useState(external ? '@opened' : '');
   const [revision, setRevision] = useState(0);
@@ -79,7 +79,7 @@ export function DocumentViewer({
     return () => {
       active = false;
     };
-  }, [bridge, identity, path, version, target, external, isExternal, chosen?.status, t, locale]);
+  }, [bridge, identity, path, version, target, external, isExternal, chosen?.status, locale]);
   const previewUrl =
     view.status === 'ready' && view.target === target ? view.data.previewUrl : undefined;
   useEffect(() => {

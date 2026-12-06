@@ -5,10 +5,10 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { build } from 'esbuild';
 
-async function fixture(t, sdk) {
-  const dir = await mkdtemp(join(tmpdir(), 'brash-skills-test-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
-  const output = join(dir, 'entry.mjs');
+async function fixture(context, sdk) {
+  const directory = await mkdtemp(join(tmpdir(), 'brash-skills-test-'));
+  context.after(() => rm(directory, { recursive: true, force: true }));
+  const output = join(directory, 'entry.mjs');
   await build({
     entryPoints: [sdk ? 'src/adapters/providers/claude.ts' : 'src/adapters/skills.ts'],
     bundle: true,
@@ -43,39 +43,41 @@ async function fixture(t, sdk) {
       },
     ],
   });
-  return { dir, module: await import(output) };
+  return { dir: directory, module: await import(output) };
 }
 
-test('Claude discovery returns native custom skill metadata and binds opaque ids to provider and workspace', async (t) => {
+test('Claude discovery returns native custom skill metadata and binds opaque ids to provider and workspace', async (context) => {
   const {
-    dir,
+    dir: directory,
     module: { createSkillCatalog },
-  } = await fixture(t);
+  } = await fixture(context);
   const catalog = createSkillCatalog();
-  const first = await catalog.list('claude', '/not-spawned', dir);
+  const first = await catalog.list('claude', '/not-spawned', directory);
   assert.deepEqual(
     first.skills.map((skill) => skill.name),
     ['local:fixture'],
   );
-  assert.deepEqual(catalog.resolve('claude', dir, first.skills[0].id), { name: 'local:fixture' });
-  assert.throws(() => catalog.resolve('codex', dir, first.skills[0].id));
+  assert.deepEqual(catalog.resolve('claude', directory, first.skills[0].id), {
+    name: 'local:fixture',
+  });
+  assert.throws(() => catalog.resolve('codex', directory, first.skills[0].id));
   assert.throws(() => catalog.resolve('claude', '/different', first.skills[0].id));
-  assert.throws(() => catalog.resolve('claude', dir, '/arbitrary/SKILL.md'));
+  assert.throws(() => catalog.resolve('claude', directory, '/arbitrary/SKILL.md'));
   assert.equal(
-    (await catalog.list('claude', '/not-spawned', dir)).skills[0].id,
+    (await catalog.list('claude', '/not-spawned', directory)).skills[0].id,
     first.skills[0].id,
   );
   await catalog.close();
-  assert.throws(() => catalog.resolve('claude', dir, first.skills[0].id));
-  await assert.rejects(catalog.list('claude', '/not-spawned', dir));
+  assert.throws(() => catalog.resolve('claude', directory, first.skills[0].id));
+  await assert.rejects(catalog.list('claude', '/not-spawned', directory));
 });
 
-test('Codex discovery only requests skills metadata and removes disabled skills on refresh', async (t) => {
+test('Codex discovery only requests skills metadata and removes disabled skills on refresh', async (context) => {
   const {
-    dir,
+    dir: directory,
     module: { createSkillCatalog },
-  } = await fixture(t);
-  const executable = join(dir, 'codex');
+  } = await fixture(context);
+  const executable = join(directory, 'codex');
   await writeFile(
     executable,
     `#!${process.execPath}
@@ -88,17 +90,17 @@ if(m.method==='skills/list')process.stdout.write(JSON.stringify({id:m.id,result:
   );
   await chmod(executable, 0o700);
   const catalog = createSkillCatalog();
-  t.after(() => catalog.close());
-  const first = await catalog.list('codex', executable, dir);
+  context.after(() => catalog.close());
+  const first = await catalog.list('codex', executable, directory);
   assert.equal(first.skills.length, 1);
-  assert.deepEqual(catalog.resolve('codex', dir, first.skills[0].id), {
+  assert.deepEqual(catalog.resolve('codex', directory, first.skills[0].id), {
     name: 'fixture',
-    path: (await realpath(dir)) + '/fixture/SKILL.md',
+    path: (await realpath(directory)) + '/fixture/SKILL.md',
   });
-  await writeFile(join(dir, 'disabled'), '');
-  assert.deepEqual((await catalog.list('codex', executable, dir)).skills, []);
-  assert.throws(() => catalog.resolve('codex', dir, first.skills[0].id));
-  assert.deepEqual((await readFile(join(dir, 'methods.txt'), 'utf8')).trim().split('\n'), [
+  await writeFile(join(directory, 'disabled'), '');
+  assert.deepEqual((await catalog.list('codex', executable, directory)).skills, []);
+  assert.throws(() => catalog.resolve('codex', directory, first.skills[0].id));
+  assert.deepEqual((await readFile(join(directory, 'methods.txt'), 'utf8')).trim().split('\n'), [
     'initialize',
     'initialized',
     'skills/list',
@@ -108,7 +110,7 @@ if(m.method==='skills/list')process.stdout.write(JSON.stringify({id:m.id,result:
   ]);
 });
 
-test('Claude command runs load CLI settings and send every open ask to host approval', async (t) => {
+test('Claude command runs load CLI settings and send every open ask to host approval', async (context) => {
   const sdk = `
 import assert from 'node:assert/strict';
 export function query({prompt,options}) {
@@ -133,14 +135,14 @@ export function query({prompt,options}) {
  },close(){},async interrupt(){}};
 }`;
   const {
-    dir,
+    dir: directory,
     module: { runClaude },
-  } = await fixture(t, sdk);
+  } = await fixture(context, sdk);
   const requests = [];
   const result = await runClaude({
     provider: 'claude',
     executable: '/not-spawned',
-    cwd: dir,
+    cwd: directory,
     prompt: '/fixture requested work',
     instructions: 'protected app context',
     selectedSkill: { name: 'fixture', arguments: 'requested work' },
@@ -164,10 +166,10 @@ export function query({prompt,options}) {
   assert.match(requests[1].detail, /file_path: fixture\.txt/);
 });
 
-test('Codex selected skill is a native typed turn input, with no arbitrary path supplied by the renderer', async (t) => {
-  const dir = await mkdtemp(join(tmpdir(), 'brash-codex-skill-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
-  const executable = join(dir, 'codex');
+test('Codex selected skill is a native typed turn input, with no arbitrary path supplied by the renderer', async (context) => {
+  const directory = await mkdtemp(join(tmpdir(), 'brash-codex-skill-'));
+  context.after(() => rm(directory, { recursive: true, force: true }));
+  const executable = join(directory, 'codex');
   await writeFile(
     executable,
     `#!${process.execPath}
@@ -180,7 +182,7 @@ if(m.method==='turn/start'){fs.writeFileSync('turn.json',JSON.stringify(m.params
 });`,
   );
   await chmod(executable, 0o700);
-  const output = join(dir, 'provider.mjs');
+  const output = join(directory, 'provider.mjs');
   await build({
     entryPoints: ['src/adapters/providers/codex.ts'],
     bundle: true,
@@ -192,9 +194,9 @@ if(m.method==='turn/start'){fs.writeFileSync('turn.json',JSON.stringify(m.params
   await runCodex({
     provider: 'codex',
     executable,
-    cwd: dir,
+    cwd: directory,
     prompt: 'requested task',
-    selectedSkill: { name: 'fixture', path: resolve(dir, 'fixture/SKILL.md') },
+    selectedSkill: { name: 'fixture', path: resolve(directory, 'fixture/SKILL.md') },
     attachments: [],
     readOnly: false,
     signal: new AbortController().signal,
@@ -203,27 +205,27 @@ if(m.method==='turn/start'){fs.writeFileSync('turn.json',JSON.stringify(m.params
       throw new Error('unexpected');
     },
   });
-  const turn = JSON.parse(await readFile(join(dir, 'turn.json'), 'utf8'));
+  const turn = JSON.parse(await readFile(join(directory, 'turn.json'), 'utf8'));
   assert.deepEqual(turn.input[1], {
     type: 'skill',
     name: 'fixture',
-    path: resolve(dir, 'fixture/SKILL.md'),
+    path: resolve(directory, 'fixture/SKILL.md'),
   });
 });
 
-test('Claude rejects an unknown command before releasing its native prompt', async (t) => {
+test('Claude rejects an unknown command before releasing its native prompt', async (context) => {
   const {
-    dir,
+    dir: directory,
     module: { runClaude },
   } = await fixture(
-    t,
+    context,
     `export function query(){return {async supportedCommands(){return [{name:'other',builtin:true}]},async *[Symbol.asyncIterator](){throw new Error('must not submit prompt')},close(){},async interrupt(){}}}`,
   );
   await assert.rejects(
     runClaude({
       provider: 'claude',
       executable: '/not-spawned',
-      cwd: dir,
+      cwd: directory,
       prompt: 'request',
       selectedSkill: { name: 'fixture' },
       permissionMode: 'default',
@@ -239,19 +241,19 @@ test('Claude rejects an unknown command before releasing its native prompt', asy
   );
 });
 
-test('Claude native command execution errors remain failed runs', async (t) => {
+test('Claude native command execution errors remain failed runs', async (context) => {
   const {
-    dir,
+    dir: directory,
     module: { runClaude },
   } = await fixture(
-    t,
+    context,
     `export function query(){return {async supportedCommands(){return [{name:'fixture'}]},async *[Symbol.asyncIterator](){yield {type:'result',subtype:'error_during_execution',usage:{},errors:['Native fixture failed']}},close(){},async interrupt(){}}}`,
   );
   await assert.rejects(
     runClaude({
       provider: 'claude',
       executable: '/not-spawned',
-      cwd: dir,
+      cwd: directory,
       prompt: 'request',
       selectedSkill: { name: 'fixture' },
       permissionMode: 'default',
@@ -267,12 +269,12 @@ test('Claude native command execution errors remain failed runs', async (t) => {
   );
 });
 
-test('a failed approval request fails the Claude run instead of completing it', async (t) => {
+test('a failed approval request fails the Claude run instead of completing it', async (context) => {
   const {
-    dir,
+    dir: directory,
     module: { runClaude },
   } = await fixture(
-    t,
+    context,
     `export function query({options}){return {async *[Symbol.asyncIterator](){
       await options.canUseTool('Bash',{command:'git push'},{signal:new AbortController().signal}).catch(()=>{});
       yield {type:'result',subtype:'success',usage:{},result:'done'};
@@ -282,7 +284,7 @@ test('a failed approval request fails the Claude run instead of completing it', 
     runClaude({
       provider: 'claude',
       executable: '/not-spawned',
-      cwd: dir,
+      cwd: directory,
       prompt: 'request',
       permissionMode: 'default',
       attachments: [],

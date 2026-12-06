@@ -7,9 +7,9 @@ import { pathToFileURL } from 'node:url';
 import { build } from 'esbuild';
 
 test('navigation deduplicates native bindings without merging Providers or directories', async () => {
-  const dir = await mkdtemp(path.join(tmpdir(), 'brash-navigation-'));
+  const directory = await mkdtemp(path.join(tmpdir(), 'brash-navigation-'));
   try {
-    const output = path.join(dir, 'model.mjs');
+    const output = path.join(directory, 'model.mjs');
     await build({
       entryPoints: ['src/renderer/navigation-model.ts'],
       bundle: true,
@@ -64,6 +64,6 @@ test('navigation deduplicates native bindings without merging Providers or direc
     assert.equal(filterNavigation(entries, '/team-a/api', '', 'claude').length, 1);
     assert.equal(filterNavigation(entries, '/team-b/api', '', 'all').length, 1);
   } finally {
-    await rm(dir, { recursive: true, force: true });
+    await rm(directory, { recursive: true, force: true });
   }
 });

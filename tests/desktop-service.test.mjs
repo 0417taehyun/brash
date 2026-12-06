@@ -29,7 +29,7 @@ after(async () => {
   await rm(output, { recursive: true, force: true });
 });
 async function until(predicate) {
-  for (let i = 0; i < 100; i++) {
+  for (let attempt = 0; attempt < 100; attempt++) {
     if (predicate()) return;
     await new Promise((resolve) => setTimeout(resolve, 10));
   }

@@ -1,4 +1,3 @@
-// Adapted from Astryx ai-chat template. Copyright Meta Platforms, Inc. and affiliates.
 import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import '@astryxdesign/core/reset.css';
@@ -132,10 +131,10 @@ function ReviewPanel({
                     <Text weight="semibold">저장 실패가 사용자에게 보이지 않아요.</Text>
                     <Small>저장 공간이 부족하면 “저장됨” 표시가 잘못 나타날 수 있어요.</Small>
                     <HStack gap={2} wrap="wrap">
-                      {(['accepted', 'deferred', 'rejected'] as const).map((choice, i) => (
+                      {(['accepted', 'deferred', 'rejected'] as const).map((choice, index) => (
                         <Button
                           key={choice}
-                          label={['채택', '보류', '기각'][i] ?? choice}
+                          label={['채택', '보류', '기각'][index] ?? choice}
                           variant={session.review === choice ? 'primary' : 'secondary'}
                           size="sm"
                           onClick={() => update({ review: choice })}

@@ -11,7 +11,6 @@ await Promise.all([
     packages: 'external',
     outfile: 'dist/desktop/main.mjs',
   }),
-  // The background server; like main, it keeps the Claude Agent SDK external.
   build({
     entryPoints: ['src/host/entry.ts'],
     bundle: true,

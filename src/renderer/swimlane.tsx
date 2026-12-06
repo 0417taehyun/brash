@@ -5,7 +5,7 @@ import { Text } from '@astryxdesign/core/Text';
 import { Button } from '@astryxdesign/core/Button';
 import { Breadcrumbs, BreadcrumbItem } from '@astryxdesign/core/Breadcrumbs';
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
-import { useLocale } from './locale.js';
+import { t, useLocale } from './locale.js';
 import {
   axisFrame,
   clampRange,
@@ -35,8 +35,7 @@ import {
   row,
 } from './swimlane-parts.js';
 
-// Pixels per tick when the user picks a tick unit.
-const cell = 96;
+const pixelsPerChosenTick = 96;
 const units = [
   [600000, '10분', '10m'],
   [60000, '1분', '1m'],
@@ -58,7 +57,6 @@ export function Swimlane({
   itemLabel,
   statusLabel,
 }: {
-  /** The range shown (a request, a run or all); zoom starts over when it changes. */
   scope: string;
   items: readonly LaneItem[];
   matches: (item: LaneItem) => boolean;
@@ -68,10 +66,9 @@ export function Swimlane({
   itemLabel: (item: LaneItem) => string;
   statusLabel: (status: LaneStatus) => string;
 }) {
-  const { t, locale } = useLocale();
+  const { locale } = useLocale();
   const [fit, setFit] = useState(640);
   const frame = useMemo(() => axisFrame(items), [items]);
-  // Another range or axis starts unzoomed; a live run that grows keeps its zoom.
   const key = `${scope}:${frame.axis}`;
   const [zoom, setZoom] = useState<ZoomState & { key: string }>({ key, ...fitted });
   const [drawing, setBand] = useState<{ x0: number; x1: number } | null>(null);
@@ -79,18 +76,16 @@ export function Swimlane({
   const suppressClick = useRef(false);
   const plot = useRef<HTMLElement>(null);
   const surface = useRef<SVGSVGElement>(null);
-  // Forget the old zoom when the range changes, so coming back to a range starts unzoomed too.
   if (zoom.key !== key) setZoom({ key, ...fitted });
   const state: ZoomState = zoom.key === key ? zoom : fitted;
   const update = (next: (current: ZoomState) => ZoomState) =>
     setZoom((previous) => ({ key, ...next(previous.key === key ? previous : fitted) }));
   const root = { a: 0, b: frame.span };
-  const min = frame.axis === 'time' ? 10 : 1;
+  const minimum = frame.axis === 'time' ? 10 : 1;
   const bounds = state.steps.at(-1) ?? root;
   const view = state.view ?? bounds;
   const length = view.b - view.a;
   const inner = Math.max(1, fit - edge * 2);
-  // Pack rows by drawn size at this zoom, so a 14-unit point never overlaps its neighbour in one row.
   const layout = useMemo(
     () => layoutLanes(items, 2000, (16 * length) / (inner * Math.max(1, frame.span))),
     [items, length, inner, frame.span],
@@ -110,8 +105,7 @@ export function Swimlane({
     const element = surface.current;
     if (!element) return;
     const whole = { a: 0, b: frame.span };
-    // Native listener: React's wheel listener is passive and cannot stop the page from scrolling or zooming.
-    const wheel = (event: WheelEvent) => {
+    const nonPassiveWheel = (event: WheelEvent) => {
       const zooming = event.ctrlKey || event.metaKey;
       if (!zooming && !event.shiftKey && Math.abs(event.deltaX) <= Math.abs(event.deltaY)) return;
       event.preventDefault();
@@ -123,26 +117,26 @@ export function Swimlane({
         const size = shown.b - shown.a;
         if (zooming) {
           const at = shown.a + ((x - edge) / inner) * size;
-          const next = Math.max(min, size * (event.deltaY > 0 ? 1.25 : 0.8));
+          const next = Math.max(minimum, size * (event.deltaY > 0 ? 1.25 : 0.8));
           const range = {
             a: at - ((at - shown.a) * next) / size,
             b: at + ((shown.b - at) * next) / size,
           };
-          return { key, ...showRange(current, clampRange(range, step, min), whole, min) };
+          return { key, ...showRange(current, clampRange(range, step, minimum), whole, minimum) };
         }
         const moved = ((event.deltaX || event.deltaY) / inner) * size;
         return {
           key,
-          ...showRange(current, { a: shown.a + moved, b: shown.b + moved }, whole, min),
+          ...showRange(current, { a: shown.a + moved, b: shown.b + moved }, whole, minimum),
         };
       });
     };
-    element.addEventListener('wheel', wheel, { passive: false });
-    return () => element.removeEventListener('wheel', wheel);
-  }, [key, frame.span, min, inner, empty]);
+    element.addEventListener('wheel', nonPassiveWheel, { passive: false });
+    return () => element.removeEventListener('wheel', nonPassiveWheel);
+  }, [key, frame.span, minimum, inner, empty]);
 
   const span = frame.span;
-  const toX = (u: number) => edge + ((u - view.a) / length) * inner;
+  const toX = (position: number) => edge + ((position - view.a) / length) * inner;
   const placed = layout.lanes.flatMap((lane, laneIndex) =>
     lane.items.map((entry) => ({
       ...entry,
@@ -160,18 +154,19 @@ export function Swimlane({
     tops.push(height);
     height += lane.rows * row + pad * 2;
   }
-  // Where the next mark in the same lane row starts, so outside labels never run into it.
-  const nextStart = new Map<string, number>();
+  const nextStartInSameRow = new Map<string, number>();
   for (const lane of layout.lanes) {
-    const sorted = [...lane.items].sort((a, b) => a.row - b.row || a.x0 - b.x0);
-    sorted.forEach((entry, i) => {
-      const after = sorted[i + 1];
-      if (after?.row === entry.row) nextStart.set(entry.item.id, after.x0 * span);
+    const sorted = [...lane.items].sort(
+      (left, right) => left.row - right.row || left.x0 - right.x0,
+    );
+    sorted.forEach((entry, index) => {
+      const after = sorted[index + 1];
+      if (after?.row === entry.row) nextStartInSameRow.set(entry.item.id, after.x0 * span);
     });
   }
   const keyboardOrder = placed
     .filter((entry) => matches(entry.item))
-    .sort((a, b) => a.x0 - b.x0 || a.laneIndex - b.laneIndex);
+    .sort((left, right) => left.x0 - right.x0 || left.laneIndex - right.laneIndex);
   const shownOrder = keyboardOrder.filter(visible);
   const focusId =
     shownOrder.find((entry) => entry.item.id === selected)?.item.id ?? shownOrder[0]?.item.id;
@@ -180,7 +175,6 @@ export function Swimlane({
   const chosen = placed.find((entry) => entry.item.id === selected);
   const middle = () =>
     chosen && visible(chosen) ? (chosen.u0 + chosen.u1) / 2 : (view.a + view.b) / 2;
-  // Failures and waits outside the view would otherwise vanish while zoomed in.
   const offscreen = keyboardOrder.filter((entry) => !visible(entry));
   const offFailed = offscreen.filter((entry) => entry.item.status === 'failed').length;
   const offWaiting = offscreen.filter((entry) =>
@@ -189,12 +183,12 @@ export function Swimlane({
   const fitsChosen =
     !!chosen &&
     chosen.item.end !== null &&
-    chosen.u1 - chosen.u0 >= min &&
+    chosen.u1 - chosen.u0 >= minimum &&
     !(chosen.u0 <= view.a && chosen.u1 >= view.b);
   const zoomToItem = (entry: { u0: number; u1: number }) => {
-    const margin = Math.max((entry.u1 - entry.u0) * 0.1, min / 2);
+    const margin = Math.max((entry.u1 - entry.u0) * 0.1, minimum / 2);
     update((current) =>
-      zoomInto(current, { a: entry.u0 - margin, b: entry.u1 + margin }, root, min),
+      zoomInto(current, { a: entry.u0 - margin, b: entry.u1 + margin }, root, minimum),
     );
   };
   const measure = (amount: number) =>
@@ -206,15 +200,19 @@ export function Swimlane({
         );
   const step = tickStep(length, inner, frame.axis);
   const ticks: number[] = [];
-  for (let u = Math.ceil(view.a / step) * step; u <= view.b + 1e-9 && ticks.length < 200; u += step)
-    ticks.push(u);
-  const tickLabel = (u: number) =>
-    frame.axis === 'time' ? clock(u, step) : `#${Math.floor(u) + 1}`;
+  for (
+    let tick = Math.ceil(view.a / step) * step;
+    tick <= view.b + 1e-9 && ticks.length < 200;
+    tick += step
+  )
+    ticks.push(tick);
+  const tickLabel = (tick: number) =>
+    frame.axis === 'time' ? clock(tick, step) : `#${Math.floor(tick) + 1}`;
   const unitChoices =
     frame.axis === 'time'
       ? units.filter(([unit]) => {
-          const size = (inner / cell) * unit;
-          return size >= min && size < (bounds.b - bounds.a) * 0.999;
+          const size = (inner / pixelsPerChosenTick) * unit;
+          return size >= minimum && size < (bounds.b - bounds.a) * 0.999;
         })
       : [];
   const unitValue =
@@ -222,7 +220,7 @@ export function Swimlane({
       ? 'fit'
       : String(
           unitChoices.find(
-            ([unit]) => Math.abs((inner / cell) * unit - length) < length * 0.01,
+            ([unit]) => Math.abs((inner / pixelsPerChosenTick) * unit - length) < length * 0.01,
           )?.[0] ?? '',
         );
 
@@ -249,42 +247,39 @@ export function Swimlane({
       focus();
       return;
     }
-    // Bring an item outside the view into it at the same zoom, then move focus once it is drawn.
     const half = length / 2;
     const center = (next.u0 + next.u1) / 2;
-    update((current) => showRange(current, { a: center - half, b: center + half }, root, min));
+    update((current) => showRange(current, { a: center - half, b: center + half }, root, minimum));
     requestAnimationFrame(focus);
   };
   const plotKey = (event: KeyboardEvent<SVGSVGElement>) => {
     if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) return;
-    // Physical keys, so W/S/A/D also work while a Korean input source is on.
-    const pressed = event.key === 'Escape' ? 'escape' : event.code;
+    const physicalKey = event.key === 'Escape' ? 'escape' : event.code;
     const center = middle();
-    if (pressed === 'KeyW' || pressed === 'KeyS')
+    if (physicalKey === 'KeyW' || physicalKey === 'KeyS')
       update((current) => {
         const limit = current.steps.at(-1) ?? root;
         const shown = current.view ?? limit;
-        const next = (shown.b - shown.a) * (pressed === 'KeyW' ? 0.5 : 2);
+        const next = (shown.b - shown.a) * (physicalKey === 'KeyW' ? 0.5 : 2);
         return showRange(
           current,
-          clampRange({ a: center - next / 2, b: center + next / 2 }, limit, min),
+          clampRange({ a: center - next / 2, b: center + next / 2 }, limit, minimum),
           root,
-          min,
+          minimum,
         );
       });
-    else if (pressed === 'KeyA' || pressed === 'KeyD')
+    else if (physicalKey === 'KeyA' || physicalKey === 'KeyD')
       update((current) => {
         const shown = current.view ?? current.steps.at(-1) ?? root;
-        const moved = ((pressed === 'KeyA' ? -1 : 1) * (shown.b - shown.a)) / 3;
-        return showRange(current, { a: shown.a + moved, b: shown.b + moved }, root, min);
+        const moved = ((physicalKey === 'KeyA' ? -1 : 1) * (shown.b - shown.a)) / 3;
+        return showRange(current, { a: shown.a + moved, b: shown.b + moved }, root, minimum);
       });
-    else if (pressed === 'Digit0' || pressed === 'Numpad0')
+    else if (physicalKey === 'Digit0' || physicalKey === 'Numpad0')
       update((current) => ({ steps: current.steps, view: null }));
-    else if (pressed === 'escape' && state.steps.length)
+    else if (physicalKey === 'escape' && state.steps.length)
       update((current) => ({ steps: current.steps.slice(0, -1), view: null }));
     else return;
     event.preventDefault();
-    // The focused item may leave the view; keep focus on the plot so the next key still works.
     event.currentTarget.focus({ preventScroll: true });
   };
   const plotDown = (event: PointerEvent<SVGSVGElement>) => {
@@ -292,7 +287,6 @@ export function Swimlane({
     const y = event.clientY - event.currentTarget.getBoundingClientRect().top;
     suppressClick.current = false;
     drag.current = {
-      // Position decides the drag: the tick ruler (or Shift) pans, the lanes zoom.
       kind: y < axis || event.shiftKey ? 'pan' : 'zoom',
       x0: pointerX(event, fit),
       from: view,
@@ -304,7 +298,6 @@ export function Swimlane({
     if (!current) return;
     const x = pointerX(event, fit);
     if (!current.moved) {
-      // Under 5px it stays a click on the item below the pointer.
       if (Math.abs(x - current.x0) <= 4) return;
       current.moved = true;
       event.currentTarget.setPointerCapture(event.pointerId);
@@ -312,7 +305,7 @@ export function Swimlane({
     if (current.kind === 'pan') {
       const moved = -((x - current.x0) / inner) * (current.from.b - current.from.a);
       update((zoomed) =>
-        showRange(zoomed, { a: current.from.a + moved, b: current.from.b + moved }, root, min),
+        showRange(zoomed, { a: current.from.a + moved, b: current.from.b + moved }, root, minimum),
       );
     } else setBand({ x0: current.x0, x1: x });
   };
@@ -322,14 +315,12 @@ export function Swimlane({
     drag.current = null;
     setBand(null);
     if (!current.moved) return;
-    // Ignore only the click this drag produces, not a later one without a pointerdown.
     suppressClick.current = true;
     setTimeout(() => {
       suppressClick.current = false;
     });
     if (current.kind !== 'zoom') return;
-    // Kept inside the view, so a drag into the side margin never leaves the current zoom step.
-    const at = (x: number) =>
+    const insideView = (x: number) =>
       Math.max(
         current.from.a,
         Math.min(
@@ -338,7 +329,9 @@ export function Swimlane({
         ),
       );
     const x = pointerX(event, fit);
-    update((zoomed) => zoomInto(zoomed, { a: at(current.x0), b: at(x) }, root, min));
+    update((zoomed) =>
+      zoomInto(zoomed, { a: insideView(current.x0), b: insideView(x) }, root, minimum),
+    );
   };
   const cancel = () => {
     drag.current = null;
@@ -393,7 +386,7 @@ export function Swimlane({
                   update((current) => ({ steps: current.steps, view: null }));
                   return;
                 }
-                const size = (inner / cell) * Number(value);
+                const size = (inner / pixelsPerChosenTick) * Number(value);
                 const center = middle();
                 update((current) =>
                   showRange(
@@ -401,10 +394,10 @@ export function Swimlane({
                     clampRange(
                       { a: center - size / 2, b: center + size / 2 },
                       current.steps.at(-1) ?? root,
-                      min,
+                      minimum,
                     ),
                     root,
-                    min,
+                    minimum,
                   ),
                 );
               }}
@@ -460,7 +453,7 @@ export function Swimlane({
           root={root}
           bounds={bounds}
           showBounds={state.view !== null && state.steps.length > 0}
-          min={min}
+          min={minimum}
           placed={placed}
           laneCount={layout.lanes.length}
           selected={selected}
@@ -536,7 +529,6 @@ export function Swimlane({
                 cursor: 'crosshair',
                 touchAction: 'none',
                 userSelect: 'none',
-                // Only reached by pointer or code (tabIndex -1); keyboard focus lands on the items, which keep their outline.
                 outline: 'none',
               }}
             >
@@ -559,16 +551,16 @@ export function Swimlane({
                 style={{ cursor: 'grab' }}
               />
               <line x1={0} x2={fit} y1={axis} y2={axis} stroke={border} pointerEvents="none" />
-              {ticks.map((u) => (
-                <g key={u} pointerEvents="none">
-                  <line x1={toX(u)} x2={toX(u)} y1={axis - 6} y2={height} stroke={border} />
+              {ticks.map((tick) => (
+                <g key={tick} pointerEvents="none">
+                  <line x1={toX(tick)} x2={toX(tick)} y1={axis - 6} y2={height} stroke={border} />
                   <text
-                    x={toX(u) + 3}
+                    x={toX(tick) + 3}
                     y={axis - 12}
                     fill={muted}
                     style={{ fontSize: 'var(--text-supporting-size)' }}
                   >
-                    {tickLabel(u)}
+                    {tickLabel(tick)}
                   </text>
                 </g>
               ))}
@@ -580,7 +572,7 @@ export function Swimlane({
                   toX={toX}
                   top={tops[entry.laneIndex] ?? 0}
                   fit={fit}
-                  nextStart={nextStart.get(entry.item.id)}
+                  nextStart={nextStartInSameRow.get(entry.item.id)}
                   isMatch={matches(entry.item)}
                   isSelected={entry.item.id === selected}
                   isFocusable={matches(entry.item) && entry.item.id === focusId}
@@ -593,7 +585,7 @@ export function Swimlane({
                     if (matches(entry.item)) onSelect(entry.item.id);
                   }}
                   onDoubleClick={() => {
-                    if (!isPointMark(entry, layout.axis) && entry.u1 - entry.u0 >= min)
+                    if (!isPointMark(entry, layout.axis) && entry.u1 - entry.u0 >= minimum)
                       zoomToItem(entry);
                   }}
                   onKeyDown={(event) => keyDown(event, entry.item.id)}

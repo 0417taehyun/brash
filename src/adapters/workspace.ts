@@ -3,8 +3,9 @@ import { open, readdir, realpath, lstat, mkdir, mkdtemp } from 'node:fs/promises
 import { dirname, resolve, relative, isAbsolute, join, basename, extname, sep } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import type { Artifact, ArtifactContent, Attachment } from '../contracts/desktop.js';
-// Darwin open(2), sys/fcntl.h: reject symlinks in every path component atomically.
-const noSymlinks = process.platform === 'darwin' ? 0x20000000 : constants.O_NOFOLLOW;
+const darwinOpenNoFollowAnyPathComponent = 0x20000000;
+const noSymlinks =
+  process.platform === 'darwin' ? darwinOpenNoFollowAnyPathComponent : constants.O_NOFOLLOW;
 const limit = 5 * 1024 * 1024;
 const mimeTypes: Record<string, string> = {
   '.svg': 'image/svg+xml',
@@ -20,8 +21,13 @@ const mimeTypes: Record<string, string> = {
 };
 const textTypes = new Set(['.md', '.txt', '.json', '.css', '.js', '.ts', '.tsx', '.jsx', '.csv']);
 export function contained(root: string, candidate: string): boolean {
-  const r = relative(root, candidate);
-  return r !== '' && !r.startsWith(`..${sep}`) && r !== '..' && !isAbsolute(r);
+  const relativePath = relative(root, candidate);
+  return (
+    relativePath !== '' &&
+    !relativePath.startsWith(`..${sep}`) &&
+    relativePath !== '..' &&
+    !isAbsolute(relativePath)
+  );
 }
 async function safePath(root: string, name: string): Promise<string> {
   const base = await realpath(root);
@@ -32,29 +38,29 @@ async function safePath(root: string, name: string): Promise<string> {
   if (!contained(base, await realpath(path))) throw new Error('외부 링크는 열 수 없습니다.');
   return path;
 }
-export async function safeRead(root: string, name: string, max = limit): Promise<Buffer> {
+export async function safeRead(root: string, name: string, maximumBytes = limit): Promise<Buffer> {
   const path = await safePath(root, name);
-  return readCanonicalFile(dirname(path), basename(path), max);
+  return readCanonicalFile(dirname(path), basename(path), maximumBytes);
 }
-export async function readCanonicalFile(root: string, name: string, max = limit): Promise<Buffer> {
+export async function readCanonicalFile(
+  root: string,
+  name: string,
+  maximumBytes = limit,
+): Promise<Buffer> {
   const path = resolve(root, name);
   if (!contained(root, path)) throw new Error('Resource outside preview scope.');
   const handle = await open(path, constants.O_RDONLY | noSymlinks);
   try {
     const info = await handle.stat();
-    if (!info.isFile() || info.size > max)
-      throw new Error(`미리보기는 ${max / 1024 / 1024} MB 이하 파일만 지원합니다.`);
+    if (!info.isFile() || info.size > maximumBytes)
+      throw new Error(`미리보기는 ${maximumBytes / 1024 / 1024} MB 이하 파일만 지원합니다.`);
     const data = await handle.readFile();
-    if (data.length > max) throw new Error('Preview resource exceeds the size limit.');
+    if (data.length > maximumBytes) throw new Error('Preview resource exceeds the size limit.');
     return data;
   } finally {
     await handle.close();
   }
 }
-/**
- * Up to `length` bytes of a canonical file from byte `from` (counted from its end when negative), where
- * they start, and the file's size: a long record is read a part at a time.
- */
 export async function readCanonicalRange(
   root: string,
   name: string,
@@ -81,11 +87,11 @@ export async function readCanonicalRange(
   }
 }
 function kindFor(name: string): Artifact['kind'] | null {
-  const ext = extname(name).toLowerCase();
-  if (ext === '.html' || ext === '.htm') return 'html';
-  if (textTypes.has(ext)) return 'text';
-  if (mimeTypes[ext]?.startsWith('image/')) return 'image';
-  if (ext === '.pdf') return 'pdf';
+  const extension = extname(name).toLowerCase();
+  if (extension === '.html' || extension === '.htm') return 'html';
+  if (textTypes.has(extension)) return 'text';
+  if (mimeTypes[extension]?.startsWith('image/')) return 'image';
+  if (extension === '.pdf') return 'pdf';
   return null;
 }
 export async function readArtifact(root: string, name: string): Promise<ArtifactContent> {
@@ -107,15 +113,15 @@ export async function readArtifact(root: string, name: string): Promise<Artifact
 export async function collectArtifacts(root: string): Promise<Artifact[]> {
   const found: Artifact[] = [];
   let total = 0;
-  async function walk(dir: string, depth: number) {
+  async function walk(directory: string, depth: number) {
     if (depth > 3 || found.length >= 100) return;
-    for (const entry of await readdir(dir, { withFileTypes: true })) {
+    for (const entry of await readdir(directory, { withFileTypes: true })) {
       if (
         entry.name.startsWith('.') ||
         ['node_modules', 'dist', 'attachments'].includes(entry.name)
       )
         continue;
-      const full = join(dir, entry.name);
+      const full = join(directory, entry.name);
       if (entry.isDirectory()) await walk(full, depth + 1);
       else if (entry.isFile() && kindFor(entry.name)) {
         const stat = await lstat(full);
@@ -135,24 +141,26 @@ export async function collectArtifacts(root: string): Promise<Artifact[]> {
     }
   }
   await walk(root, 0);
-  return found.sort((a, b) =>
-    a.kind === 'html' && b.kind !== 'html' ? -1 : a.path.localeCompare(b.path),
+  return found.sort((left, right) =>
+    left.kind === 'html' && right.kind !== 'html' ? -1 : left.path.localeCompare(right.path),
   );
 }
 export async function importAttachment(root: string, source: string): Promise<Attachment> {
   const sourcePath = join(await realpath(dirname(source)), basename(source));
   const base = await realpath(root);
-  const dir = join(base, 'attachments');
-  await mkdir(dir, { recursive: true });
-  if ((await realpath(dir)) !== dir) throw new Error('첨부 폴더가 외부 링크입니다.');
+  const directory = join(base, 'attachments');
+  await mkdir(directory, { recursive: true });
+  if ((await realpath(directory)) !== directory) throw new Error('첨부 폴더가 외부 링크입니다.');
   const id = randomUUID();
-  const ext = extname(source).toLowerCase();
-  const path = join(dir, `${id}${ext.replace(/[^.a-z0-9]/g, '')}`);
+  const extension = extname(source).toLowerCase();
+  const path = join(directory, `${id}${extension.replace(/[^.a-z0-9]/g, '')}`);
   const input = await open(sourcePath, constants.O_RDONLY | noSymlinks);
   let size: number;
   try {
     const info = await input.stat();
-    const fileLimit = mimeTypes[ext]?.startsWith('image/') ? 20 * 1024 * 1024 : 50 * 1024 * 1024;
+    const fileLimit = mimeTypes[extension]?.startsWith('image/')
+      ? 20 * 1024 * 1024
+      : 50 * 1024 * 1024;
     if (!info.isFile() || info.size > fileLimit)
       throw new Error('이미지는 20 MB, 그 외 일반 파일은 50 MB 이하여야 합니다.');
     const data = await input.readFile();
@@ -171,7 +179,7 @@ export async function importAttachment(root: string, source: string): Promise<At
   } finally {
     await input.close();
   }
-  const mime = mimeTypes[ext] ?? 'application/octet-stream';
+  const mime = mimeTypes[extension] ?? 'application/octet-stream';
   return {
     id,
     name: basename(source),
@@ -182,7 +190,7 @@ export async function importAttachment(root: string, source: string): Promise<At
       ? 'image'
       : mime.startsWith('video/')
         ? 'video'
-        : ext === '.pdf'
+        : extension === '.pdf'
           ? 'document'
           : 'file',
   };
@@ -200,9 +208,9 @@ export async function reviewSnapshot(
   for (const file of files) {
     const data = await safeRead(root, file.path);
     hash.update(file.path).update(data);
-    const dest = join(target, file.path);
-    await mkdir(resolve(dest, '..'), { recursive: true });
-    const handle = await open(dest, 'wx', 0o444);
+    const destination = join(target, file.path);
+    await mkdir(resolve(destination, '..'), { recursive: true });
+    const handle = await open(destination, 'wx', 0o444);
     try {
       await handle.writeFile(data);
     } finally {
@@ -213,10 +221,10 @@ export async function reviewSnapshot(
   for (const attachment of attachments) {
     const data = await safeRead(base, relative(base, attachment.path), 50 * 1024 * 1024);
     const name = join('attachments', basename(attachment.path));
-    const dest = join(target, name);
-    await mkdir(dirname(dest), { recursive: true });
+    const destination = join(target, name);
+    await mkdir(dirname(destination), { recursive: true });
     const handle = await open(
-      dest,
+      destination,
       constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | noSymlinks,
       0o444,
     );

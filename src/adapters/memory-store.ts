@@ -15,7 +15,7 @@ import { join } from 'node:path';
 import { parseMemoryFile, parseMemoryList } from '../contracts/memory.js';
 import type { MemoryEntry } from '../contracts/memory.js';
 import type { MemoryStorePort } from '../application/memory-service.js';
-const maxBytes = 8 * 1024 * 1024;
+const maximumBytes = 8 * 1024 * 1024;
 export class MemoryStore implements MemoryStorePort {
   constructor(private readonly directory: string) {}
   load(): MemoryEntry[] {
@@ -28,7 +28,7 @@ export class MemoryStore implements MemoryStorePort {
     }
     try {
       const stats = fstatSync(fd);
-      if (!stats.isFile() || stats.size > maxBytes)
+      if (!stats.isFile() || stats.size > maximumBytes)
         throw new Error('Invalid or oversized memory file; original preserved.');
       const value: unknown = JSON.parse(readFileSync(fd, 'utf8'));
       return parseMemoryFile(value);
@@ -38,7 +38,8 @@ export class MemoryStore implements MemoryStorePort {
   }
   save(entries: MemoryEntry[]): void {
     const payload = JSON.stringify({ version: 1, entries: parseMemoryList(entries) });
-    if (Buffer.byteLength(payload) > maxBytes) throw new Error('Memory file exceeds size limit.');
+    if (Buffer.byteLength(payload) > maximumBytes)
+      throw new Error('Memory file exceeds size limit.');
     mkdirSync(this.directory, { recursive: true, mode: 0o700 });
     const temporary = join(this.directory, `memory-${randomUUID()}.tmp`);
     const fd = openSync(temporary, 'wx', 0o600);

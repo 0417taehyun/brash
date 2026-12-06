@@ -6,16 +6,16 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { build } from 'esbuild';
 
-async function load(t, entry) {
-  const dir = await mkdtemp(path.join(tmpdir(), 'brash-one-timeline-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
-  const outfile = path.join(dir, 'module.mjs');
+async function load(context, entry) {
+  const directory = await mkdtemp(path.join(tmpdir(), 'brash-one-timeline-'));
+  context.after(() => rm(directory, { recursive: true, force: true }));
+  const outfile = path.join(directory, 'module.mjs');
   await build({ entryPoints: [entry], bundle: true, platform: 'node', format: 'esm', outfile });
   return import(pathToFileURL(outfile).href);
 }
 
-test('a request older Brash wrapped in its instructions shows only what the user wrote', async (t) => {
-  const { brashTypedText } = await load(t, 'src/adapters/history-extraction.ts');
+test('a request older Brash wrapped in its instructions shows only what the user wrote', async (context) => {
+  const { brashTypedText } = await load(context, 'src/adapters/history-extraction.ts');
   const wrapped = (said) =>
     `\nBrash can display native interactive explanations inline with your text. More rules.\n\nMEMORY\nUSER: earlier\nASSISTANT: reply\nUSER: ${said}`;
   assert.equal(brashTypedText(wrapped('고쳐줘')), '고쳐줘');
@@ -25,15 +25,15 @@ test('a request older Brash wrapped in its instructions shows only what the user
     ),
     '이 단계 설명해줘',
   );
-  // Not Brash's wrapper, or not resolvable: the text stays as it was.
-  assert.equal(brashTypedText('USER: typed by hand'), 'USER: typed by hand');
-  const broken =
+  const notBrashWrapper = 'USER: typed by hand';
+  assert.equal(brashTypedText(notBrashWrapper), notBrashWrapper);
+  const unresolvableWrapper =
     '\nBrash can display native interactive explanations inline with your text. no user';
-  assert.equal(brashTypedText(broken), broken);
+  assert.equal(brashTypedText(unresolvableWrapper), unresolvableWrapper);
 });
 
-test('the timeline hides the rows Brash wrote and keeps terminal rows in time order', async (t) => {
-  const { nativeOnly, mergeTimeline } = await load(t, 'src/renderer/timeline-model.ts');
+test('the timeline hides the rows Brash wrote and keeps terminal rows in time order', async (context) => {
+  const { nativeOnly, mergeTimeline } = await load(context, 'src/renderer/timeline-model.ts');
   const run = (id, provider, startedAt, endedAt) => ({ id, provider, startedAt, endedAt });
   const runs = [
     run('r1', 'claude', '2026-12-05T10:00:00.000Z', '2026-12-05T10:05:00.000Z'),
@@ -53,13 +53,12 @@ test('the timeline hides the rows Brash wrote and keeps terminal rows in time or
     shown.map((message) => message.id),
     ['before', 'terminal-during-brash', 'during-review'],
   );
-  // Codex rows carry no entrypoint, so the run window alone hides them.
+  const codexRowsWithoutEntrypoint = rows.map((message) => ({
+    ...message,
+    entrypoint: null,
+  }));
   assert.deepEqual(
-    nativeOnly(
-      rows.map((message) => ({ ...message, entrypoint: null })),
-      runs,
-      'claude',
-    ).map((message) => message.id),
+    nativeOnly(codexRowsWithoutEntrypoint, runs, 'claude').map((message) => message.id),
     ['before', 'during-review'],
   );
   assert.deepEqual(
@@ -70,10 +69,10 @@ test('the timeline hides the rows Brash wrote and keeps terminal rows in time or
   );
 });
 
-test('a conversation is open elsewhere only when a live terminal process holds it', async (t) => {
-  const { isOpenElsewhere } = await load(t, 'src/adapters/open-elsewhere.ts');
+test('a conversation is open elsewhere only when a live terminal process holds it', async (context) => {
+  const { isOpenElsewhere } = await load(context, 'src/adapters/open-elsewhere.ts');
   const id = '00000000-0000-4000-8000-000000000001';
-  const alive = (pid) => pid === 10;
+  const alive = (processId) => processId === 10;
   const claude = (entry) => isOpenElsewhere({ provider: 'claude', sessions: [entry] }, id, alive);
   assert.equal(claude({ pid: 10, sessionId: id, entrypoint: 'cli' }), true);
   assert.equal(claude({ pid: 11, sessionId: id, entrypoint: 'cli' }), false, 'process ended');
@@ -82,10 +81,10 @@ test('a conversation is open elsewhere only when a live terminal process holds i
   assert.equal(claude(null), false);
 });
 
-test('an earlier server holds a conversation when a live SDK process other than its own has it', async (t) => {
-  const { isHeldBySdk } = await load(t, 'src/adapters/open-elsewhere.ts');
+test('an earlier server holds a conversation when a live SDK process other than its own has it', async (context) => {
+  const { isHeldBySdk } = await load(context, 'src/adapters/open-elsewhere.ts');
   const id = '00000000-0000-4000-8000-000000000001';
-  const alive = (pid) => pid === 10 || pid === 12;
+  const alive = (processId) => processId === 10 || processId === 12;
   const held = (entry) =>
     isHeldBySdk({ provider: 'claude', sessions: [entry] }, id, alive, new Set([12]));
   assert.equal(held({ pid: 10, sessionId: id, entrypoint: 'sdk-ts' }), true);

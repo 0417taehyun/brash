@@ -1,4 +1,3 @@
-// Synthetic fixture only. No Provider history or real execution is loaded.
 import type { Locale } from './locale.js';
 
 export type Words = Record<Locale, string>;

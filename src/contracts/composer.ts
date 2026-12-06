@@ -6,13 +6,12 @@ function requireProvider(value: unknown): Provider {
   if (value !== 'claude' && value !== 'codex') throw new Error('Invalid provider');
   return value;
 }
-function requireString(value: unknown, label: string, max: number): string {
-  if (typeof value !== 'string' || !value.trim() || value.length > max)
+function requireString(value: unknown, label: string, maximumLength: number): string {
+  if (typeof value !== 'string' || !value.trim() || value.length > maximumLength)
     throw new Error(`Invalid ${label}`);
   return value;
 }
 
-// The Claude Code permission modes a user may pick per conversation.
 export const permissionModes = ['default', 'acceptEdits', 'plan', 'bypassPermissions'] as const;
 export type PermissionMode = (typeof permissionModes)[number];
 export function isPermissionMode(value: unknown): value is PermissionMode {
@@ -39,7 +38,6 @@ export type ComposerOptions = {
   models: ModelOption[];
   skills: SkillOption[];
   notices: string[];
-  // Claude: the mode the user's settings start in; null for Codex, whose config.toml decides.
   permissionMode: string | null;
 };
 export function parseComposerOptions(value: unknown): ComposerOptions {

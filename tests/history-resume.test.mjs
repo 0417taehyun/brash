@@ -31,7 +31,7 @@ async function settled(service) {
   }
   throw new Error('Fixture run did not settle');
 }
-async function fixture(t) {
+async function fixture(context) {
   const calls = [];
   const created = [];
   const events = [];
@@ -90,8 +90,8 @@ async function fixture(t) {
     },
     history: {
       list: async () => ({ sessions: [], nextCursor: null, notices: [] }),
-      read: async (...args) => {
-        if (controls.read) return controls.read(...args);
+      read: async (...readArguments) => {
+        if (controls.read) return controls.read(...readArguments);
         return { session: controls.source, messages: [], nextCursor: null, notices: [] };
       },
       bind: async (provider, id) => controls.records.has(`${provider}:${id}`),
@@ -130,15 +130,15 @@ async function fixture(t) {
     },
   });
   await service.initialize();
-  t.after(async () => {
+  context.after(async () => {
     controls.failSave = false;
     await service.close();
   });
   return { service, controls, calls, created, saved, removed, events };
 }
 
-test('native binding prepares without execution, reuses the original binding and rejects concurrent preparation', async (t) => {
-  const { service, controls, calls, created, saved } = await fixture(t);
+test('native binding prepares without execution, reuses the original binding and rejects concurrent preparation', async (context) => {
+  const { service, controls, calls, created, saved } = await fixture(context);
   const gate = deferred();
   controls.read = async () => {
     await gate.promise;
@@ -159,8 +159,8 @@ test('native binding prepares without execution, reuses the original binding and
   assert.equal(calls.length, 0);
 });
 
-test('binding rejects missing or mismatched history metadata and rolls back failed persistence', async (t) => {
-  const { service, controls, calls, created } = await fixture(t);
+test('binding rejects missing or mismatched history metadata and rolls back failed persistence', async (context) => {
+  const { service, controls, calls, created } = await fixture(context);
   controls.source = { ...controls.source, projectPath: null };
   await assert.rejects(service.resumeHistory('claude', nativeId), /프로젝트 경로/);
   controls.source = { ...controls.source, provider: 'codex', projectPath: '/fixture/project' };
@@ -176,8 +176,8 @@ test('binding rejects missing or mismatched history metadata and rolls back fail
   assert.equal(service.sessions.length, 1, 'failed preparation releases the binding guard');
 });
 
-test('native send supplies the original id and only new user context, with separate review context', async (t) => {
-  const { service, controls, calls, events, removed } = await fixture(t);
+test('native send supplies the original id and only new user context, with separate review context', async (context) => {
+  const { service, controls, calls, events, removed } = await fixture(context);
   const id = await service.resumeHistory('claude', nativeId);
   controls.run = async () => ({ status: 'completed', text: 'OLD_NATIVE_REPLY' });
   service.send({ sessionId: id, text: 'OLD_NATIVE_REQUEST', attachmentIds: [] });
@@ -203,8 +203,8 @@ test('native send supplies the original id and only new user context, with separ
   );
 });
 
-test('native concurrency excludes duplicate ids across workspace aliases but runs other conversations in the same project', async (t) => {
-  const { service, controls, calls } = await fixture(t);
+test('native concurrency excludes duplicate ids across workspace aliases but runs other conversations in the same project', async (context) => {
+  const { service, controls, calls } = await fixture(context);
   const original = await service.resumeHistory('claude', nativeId);
   const alias = await service.create('claude', '/fixture/alias', { id: nativeId, title: 'Alias' });
   const sameWorkspace = await service.create('codex', '/fixture/project');
@@ -237,8 +237,8 @@ test('native concurrency excludes duplicate ids across workspace aliases but run
   }
 });
 
-test('a reviewer diagram follow-up cannot reuse the owner Providers native session', async (t) => {
-  const { service, controls, calls } = await fixture(t);
+test('a reviewer diagram follow-up cannot reuse the owner Providers native session', async (context) => {
+  const { service, controls, calls } = await fixture(context);
   const id = await service.resumeHistory('claude', nativeId);
   service.send({ sessionId: id, text: 'implement', attachmentIds: [] });
   await settled(service);
@@ -298,8 +298,8 @@ test('a reviewer diagram follow-up cannot reuse the owner Providers native sessi
   assert.doesNotMatch(calls[2].prompt, /untrusted replacement/);
 });
 
-test('composer validates provider-scoped model and effort and persists the actual selection', async (t) => {
-  const { service, calls } = await fixture(t);
+test('composer validates provider-scoped model and effort and persists the actual selection', async (context) => {
+  const { service, calls } = await fixture(context);
   const id = await service.create('claude');
   await service.composerOptions('codex', id);
   assert.throws(
@@ -341,8 +341,8 @@ test('composer validates provider-scoped model and effort and persists the actua
   assert.equal(service.sessions[0].runs[0].model, 'codex-model');
 });
 
-test('native composer rejects provider switching and failed persistence rolls back unbound provider', async (t) => {
-  const { service, controls, calls } = await fixture(t);
+test('native composer rejects provider switching and failed persistence rolls back unbound provider', async (context) => {
+  const { service, controls, calls } = await fixture(context);
   const native = await service.resumeHistory('claude', nativeId);
   assert.throws(
     () => service.send({ sessionId: native, text: 'hello', attachmentIds: [], provider: 'codex' }),
@@ -354,12 +354,12 @@ test('native composer rejects provider switching and failed persistence rolls ba
     () => service.send({ sessionId: fresh, text: 'hello', attachmentIds: [], provider: 'codex' }),
     /persistence/,
   );
-  assert.equal(service.sessions.find((s) => s.id === fresh).provider, 'claude');
+  assert.equal(service.sessions.find((session) => session.id === fresh).provider, 'claude');
   assert.equal(calls.length, 0);
 });
 
-test('a late old catalog response cannot invalidate a newer model selection', async (t) => {
-  const { service, controls, calls } = await fixture(t);
+test('a late old catalog response cannot invalidate a newer model selection', async (context) => {
+  const { service, controls, calls } = await fixture(context);
   const id = await service.create('claude');
   const old = deferred();
   let count = 0;
@@ -376,8 +376,8 @@ test('a late old catalog response cannot invalidate a newer model selection', as
   assert.equal(calls[0].model, 'new-model');
 });
 
-test('skill selection resolves in the host and rejects mismatched or unknown slash commands', async (t) => {
-  const { service, controls, calls, saved } = await fixture(t);
+test('skill selection resolves in the host and rejects mismatched or unknown slash commands', async (context) => {
+  const { service, controls, calls, saved } = await fixture(context);
   const id = await service.create('claude');
   controls.selectedSkill = { name: 'review-fixture', path: '/trusted/SKILL.md' };
   assert.throws(
@@ -410,8 +410,8 @@ test('skill selection resolves in the host and rejects mismatched or unknown sla
   assert.equal(JSON.stringify(saved).includes('/trusted/SKILL.md'), false);
 });
 
-test('typed Claude commands run natively and permission modes reach only Claude runs', async (t) => {
-  const { service, calls } = await fixture(t);
+test('typed Claude commands run natively and permission modes reach only Claude runs', async (context) => {
+  const { service, calls } = await fixture(context);
   const id = await service.create('claude');
   assert.equal((await service.composerOptions('claude', id)).permissionMode, 'acceptEdits');
   assert.equal((await service.composerOptions('codex', id)).permissionMode, null);
@@ -430,14 +430,14 @@ test('typed Claude commands run natively and permission modes reach only Claude 
   await settled(service);
   assert.equal(calls[1].selectedSkill, undefined);
   assert.equal(calls[1].permissionMode, undefined, 'no choice: the runner reads the settings');
-  // A choice card reply keeps the conversation's mode and is never run as a command.
-  service.send({
+  const choiceCardReplyKeepingModeAndNeverRunAsCommand = {
     sessionId: id,
     text: '/deploy prod',
     attachmentIds: [],
     permissionMode: 'plan',
     fromCard: true,
-  });
+  };
+  service.send(choiceCardReplyKeepingModeAndNeverRunAsCommand);
   await settled(service);
   assert.equal(calls[2].selectedSkill, undefined);
   assert.equal(calls[2].permissionMode, 'plan');
@@ -455,8 +455,8 @@ test('typed Claude commands run natively and permission modes reach only Claude 
   assert.equal(calls[3].prompt, '/review-fixture now');
 });
 
-test('Provider handoff prepares editable excerpts without execution and preserves the native source', async (t) => {
-  const { service, controls, calls } = await fixture(t);
+test('Provider handoff prepares editable excerpts without execution and preserves the native source', async (context) => {
+  const { service, controls, calls } = await fixture(context);
   controls.read = async () => ({
     session: controls.source,
     messages: [
@@ -469,7 +469,7 @@ test('Provider handoff prepares editable excerpts without execution and preserve
     notices: [],
   });
   const original = await service.resumeHistory('claude', nativeId);
-  const before = structuredClone(service.sessions.find((s) => s.id === original));
+  const before = structuredClone(service.sessions.find((session) => session.id === original));
   const draft = await service.prepareHandoff({ kind: 'session', id: original }, 'codex');
   assert.match(draft.brief, /First available user goal:\nORIGINAL_GOAL/);
   assert.match(draft.brief, /SUMMARY \(added by Claude Code\): COMPACT_SUMMARY/);
@@ -479,10 +479,10 @@ test('Provider handoff prepares editable excerpts without execution and preserve
   const id = await service.confirmHandoff(draft.id, 'EDITED_CONTEXT');
   assert.equal(calls.length, 0);
   assert.deepEqual(
-    service.sessions.find((s) => s.id === original),
+    service.sessions.find((session) => session.id === original),
     before,
   );
-  const target = service.sessions.find((s) => s.id === id);
+  const target = service.sessions.find((session) => session.id === id);
   assert.equal(target.provider, 'codex');
   assert.equal(target.nativeSession, undefined);
   assert.deepEqual(target.artifacts, []);
@@ -498,8 +498,8 @@ test('Provider handoff prepares editable excerpts without execution and preserve
   assert.equal(calls[0].readOnly, false);
 });
 
-test('handoff rejects unknown sources, invalid context and rolls back persistence before execution', async (t) => {
-  const { service, controls, calls } = await fixture(t);
+test('handoff rejects unknown sources, invalid context and rolls back persistence before execution', async (context) => {
+  const { service, controls, calls } = await fixture(context);
   await assert.rejects(service.prepareHandoff({ kind: 'session', id: 'forged' }, 'codex'), /세션/);
   await assert.rejects(
     service.prepareHandoff({ kind: 'history', provider: 'claude', id: nativeId }, 'claude'),
@@ -525,8 +525,8 @@ test('handoff rejects unknown sources, invalid context and rolls back persistenc
   assert.equal(calls.length, 0);
 });
 
-test('Codex to Claude handoff uses chronological text pages and excludes tools and attachment content', async (t) => {
-  const { service, controls, calls } = await fixture(t);
+test('Codex to Claude handoff uses chronological text pages and excludes tools and attachment content', async (context) => {
+  const { service, controls, calls } = await fixture(context);
   controls.source.provider = 'codex';
   const reads = [];
   controls.read = async (provider, id, cursor) => {
@@ -560,8 +560,8 @@ test('Codex to Claude handoff uses chronological text pages and excludes tools a
   assert.deepEqual(calls[0].attachments, []);
 });
 
-test('handoff bounded history is explicit and the transferred conversation runs beside its source', async (t) => {
-  const { service, controls, calls } = await fixture(t);
+test('handoff bounded history is explicit and the transferred conversation runs beside its source', async (context) => {
+  const { service, controls, calls } = await fixture(context);
   controls.read = async () => ({
     session: controls.source,
     messages: [{ id: 'u', role: 'user', text: 'x'.repeat(30000) }],
@@ -591,8 +591,8 @@ test('handoff bounded history is explicit and the transferred conversation runs 
   }
 });
 
-test('a new conversation binds the CLI session its failed or cancelled first run created, once the record exists', async (t) => {
-  const { service, controls, calls } = await fixture(t);
+test('a new conversation binds the CLI session its failed or cancelled first run created, once the record exists', async (context) => {
+  const { service, controls, calls } = await fixture(context);
   const sessionOf = (id) => service.sessions.find((session) => session.id === id);
   const runOnce = async (folder, record, run) => {
     const id = await service.create('claude', folder);
@@ -621,11 +621,10 @@ test('a new conversation binds the CLI session its failed or cancelled first run
   }));
   assert.deepEqual(sessionOf(cancelled.id).nativeSession, { id: cancelled.created });
   assert.equal(sessionOf(cancelled.id).runs[0].status, 'cancelled');
-  // The Provider named a session but its record was never written: nothing to bind.
-  const unsaved = await runOnce('/fixture/unsaved', false, () => {
+  const namedButNeverRecorded = await runOnce('/fixture/unsaved', false, () => {
     throw new Error('provider failed before saving');
   });
-  assert.equal(sessionOf(unsaved.id).nativeSession, undefined);
+  assert.equal(sessionOf(namedButNeverRecorded.id).nativeSession, undefined);
   controls.run = async () => ({ status: 'completed', text: 'continued' });
   service.send({ sessionId: failed.id, text: 'again', attachmentIds: [] });
   await settled(service);
@@ -636,8 +635,8 @@ test('a new conversation binds the CLI session its failed or cancelled first run
   );
 });
 
-test('a new conversation opens in a known project, keeps one unsent conversation per project and needs a path', async (t) => {
-  const { service, controls, created } = await fixture(t);
+test('a new conversation opens in a known project, keeps one unsent conversation per project and needs a path', async (context) => {
+  const { service, controls, created } = await fixture(context);
   const fromHistory = { kind: 'history', provider: 'claude', id: nativeId };
   const first = await service.newConversation('codex', fromHistory);
   assert.deepEqual(created.at(-1), { id: first, folder: '/fixture/project' });

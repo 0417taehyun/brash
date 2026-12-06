@@ -1,8 +1,6 @@
 import { isRecord, parseState, requireString } from './desktop.js';
 import type { DesktopState } from './desktop.js';
 
-// The app and the background server talk over a Unix socket, one JSON message per line.
-/** major.minor: a minor step only adds methods; a major step changes what existing ones mean. */
 export const hostProtocol = '1.0';
 export const hostMethods = [
   'prepareHandoff',
@@ -33,7 +31,6 @@ export const hostMethods = [
   'shutdownAll',
 ] as const;
 export type HostMethod = (typeof hostMethods)[number];
-/** The only calls a server of another major version takes. */
 export const anyVersionMethods: readonly HostMethod[] = ['status', 'shutdownAll'];
 export type HostBusy = { runs: number; tasks: number };
 export type HostStatus = { protocol: string; busy: HostBusy };
@@ -41,8 +38,6 @@ export type HostRequest =
   | { type: 'hello'; token: string; protocol: string }
   | { type: 'call'; id: number; method: string; args: unknown[] };
 export type HostMessage =
-  // `state` is null for an app of another major version: it could not read this one.
-  // `build` names the server's code: an app of another build asks it to retire.
   | {
       type: 'welcome';
       protocol: string;
@@ -53,7 +48,8 @@ export type HostMessage =
   | { type: 'reply'; id: number; value?: unknown; error?: string }
   | { type: 'state'; state: DesktopState };
 
-export const sameMajor = (a: string, b: string) => a.split('.')[0] === b.split('.')[0];
+export const sameMajor = (left: string, right: string) =>
+  left.split('.')[0] === right.split('.')[0];
 const version = (value: unknown): value is string =>
   typeof value === 'string' && /^\d{1,4}\.\d{1,4}$/.test(value);
 const count = (value: unknown): value is number =>
@@ -109,7 +105,6 @@ export function parseHostMessage(value: unknown): HostMessage {
     return { type: 'reply', id: value.id, value: value.value };
   throw new Error('Invalid background server message');
 }
-/** Paths the app picked in its own file dialog. */
 export function parsePaths(value: unknown): string[] {
   if (!Array.isArray(value) || value.length > 1000) throw new Error('Invalid file paths');
   return value.map((item: unknown) => requireString(item, 'file path', 4096));

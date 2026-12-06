@@ -14,7 +14,7 @@ function contextOf(entries: MemoryEntry[], workspacePath: string | null): Memory
       (entry) =>
         entry.includeInContext && (entry.scope === 'global' || entry.projectPath === workspacePath),
     )
-    .sort((a, b) => a.id.localeCompare(b.id));
+    .sort((left, right) => left.id.localeCompare(right.id));
   if (!enabled.length) return { text: '', entryIds: [], version: '[]' };
   const data = enabled.map(({ id, revision, kind, scope, title, body, sourceRunId }) => ({
     id,
@@ -56,7 +56,7 @@ export class MemoryService implements MemoryContextReader {
   list(workspacePath: string | null): MemoryEntry[] {
     return this.entries
       .filter((entry) => entry.scope === 'global' || entry.projectPath === workspacePath)
-      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+      .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))
       .map((entry) => ({ ...entry }));
   }
   save(

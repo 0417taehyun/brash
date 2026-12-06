@@ -14,7 +14,6 @@ export type ComposerSelection = {
   provider: Provider;
   model: string;
   effort: string;
-  // '' follows the user's Claude Code settings.
   permissionMode: PermissionMode | '';
   skillId?: string;
 };

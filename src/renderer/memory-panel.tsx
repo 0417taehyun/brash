@@ -11,11 +11,11 @@ import { List, ListItem } from '@astryxdesign/core/List';
 import { memoryLimits } from '../contracts/memory.js';
 import type { MemoryBridge, MemoryEntry, MemorySaveInput } from '../contracts/memory.js';
 import type { DesktopBridge, Session } from '../contracts/desktop.js';
-import { useLocale } from './locale.js';
+import { t, useLocale } from './locale.js';
 
 const editorDrafts = new Map<string, MemorySaveInput>();
 const selectedDrafts = new Map<string, string>();
-type Props = { session: Session | null; bridge: DesktopBridge & MemoryBridge };
+type MemoryPanelProperties = { session: Session | null; bridge: DesktopBridge & MemoryBridge };
 function fresh(sessionId: string | null): MemorySaveInput {
   return {
     sessionId,
@@ -40,11 +40,11 @@ function draftOf(entry: MemoryEntry, sessionId: string | null): MemorySaveInput 
     sourceRunId: entry.sourceRunId,
   };
 }
-export function MemoryPanel(props: Props) {
-  return <MemoryEditor key={props.session?.id ?? 'global'} {...props} />;
+export function MemoryPanel(properties: MemoryPanelProperties) {
+  return <MemoryEditor key={properties.session?.id ?? 'global'} {...properties} />;
 }
-function MemoryEditor({ session, bridge }: Props) {
-  const { t } = useLocale();
+function MemoryEditor({ session, bridge }: MemoryPanelProperties) {
+  useLocale();
   const sessionId = session?.id ?? null;
   const [entries, setEntries] = useState<MemoryEntry[] | null>(null);
   const context = sessionId ?? 'global';
@@ -66,8 +66,7 @@ function MemoryEditor({ session, bridge }: Props) {
   const [deleteArmed, setDeleteArmed] = useState(false);
   const [reload, setReload] = useState(0);
   const generation = useRef(0);
-  // A new generation makes late list, save and delete results for the previous session ignore themselves.
-  const invalidate = useCallback(() => {
+  const ignoreLateResults = useCallback(() => {
     generation.current++;
   }, []);
   useEffect(() => {
@@ -83,8 +82,8 @@ function MemoryEditor({ session, bridge }: Props) {
           setError(reason instanceof Error ? reason.message : String(reason));
       },
     );
-    return invalidate;
-  }, [bridge, sessionId, reload, invalidate]);
+    return ignoreLateResults;
+  }, [bridge, sessionId, reload, ignoreLateResults]);
   const busy = action !== 'idle';
   const kindNames = {
     note: t('메모', 'Note'),

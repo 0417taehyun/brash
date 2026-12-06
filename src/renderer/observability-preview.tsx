@@ -1,5 +1,3 @@
-// Adapted from Astryx canvas-editor template: header, canvas and inspector regions.
-// Synthetic design artifact only. Deliberately disconnected from desktop IPC and Providers.
 import { useState } from 'react';
 import type { KeyboardEvent } from 'react';
 import '@astryxdesign/core/reset.css';
@@ -16,7 +14,7 @@ import { Button } from '@astryxdesign/core/Button';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import { Selector } from '@astryxdesign/core/Selector';
 import { TabList, Tab } from '@astryxdesign/core/TabList';
-import { useLocale } from './locale.js';
+import { t, useLocale } from './locale.js';
 import { LanguageSettingsPreview } from './language-settings-preview.js';
 import {
   nodes,
@@ -491,7 +489,7 @@ function Swimlanes({
       all: visible.filter((node) => node.provider === provider),
       events: visible
         .filter((node) => node.provider === provider && matches(node))
-        .sort((a, b) => a.start - b.start || a.id.localeCompare(b.id)),
+        .sort((left, right) => left.start - right.start || left.id.localeCompare(right.id)),
     }))
     .filter((group) => group.all.length > 0);
   const matchedGroups = groups.filter((group) => group.events.length > 0);
@@ -809,7 +807,7 @@ function Swimlanes({
 }
 
 export default function ObservabilityPreview() {
-  const { locale, t } = useLocale();
+  const { locale } = useLocale();
   const tr = (value: Words) => value[locale];
   const [view, setView] = useState<View>('lanes');
   const [mode, setMode] = useState<'light' | 'dark'>('light');
