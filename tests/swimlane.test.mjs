@@ -7,14 +7,18 @@ import { pathToFileURL } from 'node:url';
 import { build } from 'esbuild';
 
 const dir = await mkdtemp(path.join(tmpdir(), 'brash-swimlane-'));
-const output = path.join(dir, 'model.mjs');
+const output = path.join(dir, 'swimlane-model.mjs');
 await build({
-  entryPoints: ['src/renderer/swimlane-model.ts'],
+  entryPoints: ['src/renderer/swimlane-model.ts', 'src/renderer/request-model.ts'],
   bundle: true,
   platform: 'node',
   format: 'esm',
-  outfile: output,
+  outdir: dir,
+  outExtension: { '.js': '.mjs' },
 });
+const { requestRows, sortRows } = await import(
+  pathToFileURL(path.join(dir, 'request-model.mjs')).href
+);
 const {
   historyLaneItems,
   liveLaneItems,
@@ -294,4 +298,163 @@ test('the overview spans eight views around the view, and ticks use round steps 
   assert.equal(tickStep(2_078_000, 960, 'time'), 300_000);
   assert.equal(tickStep(40, 960, 'order'), 5);
   assert.equal(tickStep(100 * 3_600_000, 960, 'time'), 36_000_000);
+});
+
+test('request rows: tokens sum the main calls and linked sub-agents; parallel tools are not counted twice; unknown stays unknown', () => {
+  const tool = (id, label, phase, start, end) => ({
+    ...event(id, 'tool', label, phase, start, end),
+  });
+  const events = [
+    event('u1', 'message', 'User message', 'unknown', 0, null, 'First request\nmore'),
+    tool('t1', 'Bash', 'completed', 1, 5),
+    tool('t2', 'Read', 'completed', 3, 7),
+    tool('call-a', 'Agent', 'completed', 2, 2),
+    event('sk', 'skill', 'Skill', 'completed', 8, 9, 'dev-flow'),
+    tool('f', 'Edit', 'failed', 10, 10),
+    event('u2', 'message', 'User message', 'unknown', 30, null, 'Second request'),
+    tool('t3', 'Bash', 'completed', 31, 33),
+    tool('call-b', 'Agent', 'completed', 32, 32),
+  ];
+  const used = (input, output, cacheRead, cacheWrite) => ({ input, output, cacheRead, cacheWrite });
+  const call = (spanId, second, usage) => ({
+    messageId: `m${second}`,
+    spanId,
+    at: at(second),
+    usage,
+  });
+  const usage = {
+    calls: [
+      call(null, 0, used(1000, 0, 0, 0)),
+      call('u1', 11, used(1, 2, 3, 4)),
+      call('u1', 12, used(10, 5, 100, 20)),
+      call('u2', 40, used(7, 0, 0, 0)),
+    ],
+    agents: [
+      {
+        agentId: 'a1',
+        toolId: 'call-a',
+        name: 'Explore',
+        firstAt: at(2),
+        lastAt: at(60),
+        usage: used(100, 10, 1000, 50),
+        calls: 3,
+        partial: false,
+      },
+      {
+        agentId: 'a2',
+        toolId: 'call-b',
+        name: 'Missing record',
+        firstAt: null,
+        lastAt: null,
+        usage: null,
+        calls: null,
+        partial: false,
+      },
+    ],
+    limited: false,
+  };
+  const { rows, total } = requestRows(events, usage, 'claude');
+  const first = rows.find((row) => row.id === 'u1');
+  const second = rows.find((row) => row.id === 'u2');
+  assert.equal(first.label, 'First request');
+  // The last record is the call at 12s; tools cover 1–7s and 8–9s once each, so 5s is outside them.
+  assert.equal(first.response, 12000);
+  assert.equal(first.outside, 5000);
+  assert.deepEqual([first.calls, first.tools, first.failures], [2, 4, 1], 'skills are not tools');
+  assert.deepEqual(first.main, { total: 145, fresh: 42 });
+  assert.deepEqual(first.tokens, { total: 1305, fresh: 202, unknown: 'none' });
+  assert.deepEqual(
+    first.agents.map((agent) => [agent.name, agent.duration, agent.after, agent.tokens]),
+    [['Explore', 58000, 48000, { total: 1160, fresh: 160 }]],
+  );
+  assert.equal(first.after, 48000);
+  assert.deepEqual(
+    first.names.map((name) => [name.name, name.time]),
+    [
+      ['Bash', 4000],
+      ['Read', 4000],
+      ['/dev-flow', 1000],
+      ['Agent', 0],
+      ['Edit', 0],
+    ],
+  );
+  assert.deepEqual(second.tokens, { total: 7, fresh: 7, unknown: 'some' });
+  assert.equal(second.agents[0].tokens, null, 'a missing sub-agent record is unknown, not zero');
+  // Calls before the first request count only in the whole conversation.
+  assert.deepEqual(total.tokens, { total: 2312, fresh: 1209, unknown: 'some' });
+  assert.equal(total.unknownRows, 1);
+  assert.equal(total.response, 22000);
+  assert.equal(total.tools, 6);
+
+  const blank = { ...second, id: 'x', order: 99, tokens: { total: 0, fresh: 0, unknown: 'all' } };
+  const tie = { ...first, id: 'later', order: 50 };
+  assert.deepEqual(
+    sortRows([blank, ...rows, tie], 'fresh').map((row) => row.id),
+    ['later', 'u1', 'u2', 'x'],
+    'largest new tokens first, the more recent first on a tie, fully unknown rows last',
+  );
+  assert.deepEqual(
+    sortRows(rows, 'response').map((row) => row.id),
+    ['u1', 'u2'],
+  );
+});
+
+test('Codex request rows keep time and tool counts, and their tokens are unknown', () => {
+  const { rows, total } = requestRows(
+    [
+      event('c1', 'message', 'User message', 'unknown', 0, null, 'Codex request'),
+      event('cmd', 'tool', 'commandExecution', 'completed', 1, 4),
+    ],
+    undefined,
+    'codex',
+  );
+  assert.deepEqual(rows[0].tokens, { total: 0, fresh: 0, unknown: 'all' });
+  assert.equal(rows[0].main, null);
+  assert.equal(rows[0].calls, null);
+  assert.equal(rows[0].tools, 1);
+  assert.equal(rows[0].response, 4000);
+  assert.equal(total.tokens.unknown, 'all');
+  assert.equal(total.unknownRows, 1);
+});
+
+test('a call whose usage could not be read and a launch with no agentId make the tokens a lower bound', () => {
+  const { rows, total } = requestRows(
+    [
+      event('u', 'message', 'User message', 'unknown', 0, null, 'Ask'),
+      event('call-x', 'tool', 'Task', 'cancelled', 1, 2),
+    ],
+    {
+      calls: [
+        {
+          messageId: 'm1',
+          spanId: 'u',
+          at: at(1),
+          usage: { input: 3, output: 2, cacheRead: 5, cacheWrite: 0 },
+        },
+        { messageId: 'm2', spanId: 'u', at: at(2), usage: null },
+      ],
+      agents: [
+        {
+          agentId: '',
+          toolId: 'call-x',
+          name: 'Interrupted',
+          firstAt: null,
+          lastAt: null,
+          usage: null,
+          calls: null,
+          partial: false,
+        },
+      ],
+      limited: false,
+    },
+    'claude',
+  );
+  assert.deepEqual(rows[0].main, { total: 10, fresh: 5 });
+  assert.equal(rows[0].mainPartial, true);
+  assert.deepEqual(rows[0].tokens, { total: 10, fresh: 5, unknown: 'some' });
+  assert.deepEqual(
+    rows[0].agents.map((agent) => [agent.agentId, agent.tokens, agent.after]),
+    [['', null, null]],
+  );
+  assert.equal(total.tokens.unknown, 'some');
 });

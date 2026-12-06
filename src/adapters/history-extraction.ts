@@ -1,8 +1,11 @@
-import { taskNoticeDetail } from '../contracts/history-evidence.js';
+import { compactedLabel, taskNoticeDetail, usageLimits } from '../contracts/history-evidence.js';
 import type {
   HistoryDocumentReference,
   HistoryEvent,
   HistoryEvidencePage,
+  ModelCall,
+  SubAgent,
+  TokenUsage,
 } from '../contracts/history-evidence.js';
 import type { HistoryProvider } from '../contracts/history.js';
 function record(value: unknown): value is Record<string, unknown> {
@@ -165,9 +168,124 @@ export function htmlReferences(
   }
   return [...paths].slice(0, 257).map((path) => ({ path, sourceMessageId: messageId }));
 }
+const amount = (value: unknown) =>
+  typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null;
+/**
+ * An assistant row's usage: null when it records none (or only Claude Code's synthetic error reply),
+ * `usage: null` when it records one that cannot be read.
+ */
+function rowUsage(
+  row: Record<string, unknown>,
+  fallbackKey: string,
+): { key: string; usage: TokenUsage | null } | null {
+  const message = record(row.message) ? row.message : null;
+  if (row.type !== 'assistant' || !message || message.usage === undefined || message.usage === null)
+    return null;
+  if (message.model === '<synthetic>') return null;
+  const key = (string(message.id) || string(row.uuid) || fallbackKey).slice(0, 200);
+  const used = record(message.usage) ? message.usage : {};
+  const input = amount(used.input_tokens);
+  const output = amount(used.output_tokens);
+  // Real records always carry both cache fields; an absent one means none was used.
+  const cacheRead =
+    used.cache_read_input_tokens === undefined ? 0 : amount(used.cache_read_input_tokens);
+  const cacheWrite =
+    used.cache_creation_input_tokens === undefined ? 0 : amount(used.cache_creation_input_tokens);
+  return {
+    key,
+    usage:
+      input === null || output === null || cacheRead === null || cacheWrite === null
+        ? null
+        : { input, output, cacheRead, cacheWrite },
+  };
+}
+const agentIdPattern = /^[a-zA-Z0-9]{8,64}$/;
+const launchTools = new Set(['Agent', 'Task']);
+/**
+ * The sub-agents this conversation started, each once: the agentIds tool results recorded, then the
+ * Agent and Task calls whose result recorded none (their agentId is empty, so they stay unknown).
+ */
+export function claudeAgentLaunches(rows: readonly unknown[]) {
+  const launches = new Map<string, { agentId: string; toolId: string; description: string }>();
+  const calls = new Map<string, string>();
+  const linked = new Set<string>();
+  for (const row of rows) {
+    if (!record(row) || row.isSidechain === true) continue;
+    const content = record(row.message) ? row.message.content : null;
+    const blocks: unknown[] = Array.isArray(content) ? content : [];
+    if (row.type === 'assistant')
+      for (const block of blocks)
+        if (record(block) && block.type === 'tool_use' && launchTools.has(string(block.name)))
+          calls.set(
+            string(block.id),
+            record(block.input) ? string(block.input.description).slice(0, 400) : '',
+          );
+    if (!record(row.toolUseResult)) continue;
+    const agentId = string(row.toolUseResult.agentId).slice(0, 200);
+    const result = blocks.find((block) => record(block) && block.type === 'tool_result');
+    const toolId = record(result) ? string(result.tool_use_id) : '';
+    if (!agentId || !toolId) continue;
+    linked.add(toolId);
+    if (launches.has(agentId)) continue;
+    launches.set(agentId, {
+      agentId,
+      // Longer than the contract allows: kept unlinked rather than rejecting the evidence.
+      toolId: toolId.length <= 200 ? toolId : '',
+      description: string(row.toolUseResult.description).slice(0, 400),
+    });
+  }
+  const unlinked = [...calls].flatMap(([toolId, description]) =>
+    toolId && toolId.length <= 200 && !linked.has(toolId)
+      ? [{ agentId: '', toolId, description }]
+      : [],
+  );
+  return [...launches.values(), ...unlinked];
+}
+export const isAgentId = (id: string) => agentIdPattern.test(id);
+/**
+ * A sub-agent record's own usage, once per message id, and its first and last record times. `usage` is
+ * null when its sum leaves the safe integer range; `unreadable` counts calls whose usage could not be read.
+ */
+export function claudeAgentUsage(rows: readonly unknown[]) {
+  const calls = new Map<string, TokenUsage | null>();
+  let firstAt: string | null = null;
+  let lastAt: string | null = null;
+  for (const [index, row] of rows.entries()) {
+    if (!record(row)) continue;
+    const at = time(row.timestamp);
+    if (at && (!firstAt || at < firstAt)) firstAt = at;
+    if (at && (!lastAt || at > lastAt)) lastAt = at;
+    const used = rowUsage(row, `row:${index}`);
+    if (used) calls.set(used.key, used.usage);
+  }
+  const usage: TokenUsage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+  let unreadable = 0;
+  for (const call of calls.values()) {
+    if (!call) {
+      unreadable++;
+      continue;
+    }
+    usage.input += call.input;
+    usage.output += call.output;
+    usage.cacheRead += call.cacheRead;
+    usage.cacheWrite += call.cacheWrite;
+  }
+  const safe = Object.values(usage).every(Number.isSafeInteger);
+  return { usage: safe ? usage : null, calls: calls.size, unreadable, firstAt, lastAt };
+}
+/** What reading one sub-agent record found; `usage` null when it is missing, unreadable or broken. */
+export type AgentRecord = {
+  agentId: string;
+  name: string;
+  read: ReturnType<typeof claudeAgentUsage> | null;
+  partial: boolean;
+};
+const interruption = /^\[Request interrupted by user/;
+
 export function extractHistoryEvidence(
   provider: HistoryProvider,
   rows: readonly unknown[],
+  agentRecords: readonly AgentRecord[] = [],
 ): HistoryEvidencePage {
   const documents: HistoryDocumentReference[] = [];
   const events: HistoryEvent[] = [];
@@ -178,6 +296,11 @@ export function extractHistoryEvidence(
     else documents.push(...htmlReferences(value, id, command));
   };
   const rowIds = new Set(rows.map((raw) => (record(raw) ? string(raw.uuid) : '')));
+  // A model call belongs to the span last opened in record order (request, summary or turn-starting
+  // notice), never one found by time.
+  const calls = new Map<string, ModelCall>();
+  let request: HistoryEvent | null = null;
+  let opener: string | null = null;
   for (const raw of rows) {
     if (!record(raw)) continue;
     const row = provider === 'codex' && record(raw.item) ? raw.item : raw;
@@ -209,6 +332,17 @@ export function extractHistoryEvidence(
         );
       }
       if (!record(row.message)) continue;
+      const used = rowUsage(row, messageId);
+      if (used) {
+        // Each block of one message is its own row: keep the call's first request and its latest usage.
+        const known = calls.get(used.key);
+        calls.set(used.key, {
+          messageId: used.key,
+          spanId: known ? known.spanId : opener && opener.length <= 400 ? opener : null,
+          at: nativeAt ?? known?.at ?? null,
+          usage: used.usage,
+        });
+      }
       const content = row.message.content;
       const blocks =
         typeof content === 'string'
@@ -223,15 +357,23 @@ export function extractHistoryEvidence(
           addDocs(text, messageId);
           const kind = row.type === 'user' ? claudeRowKind(row, text) : null;
           const event = { ...base, id: `${messageId}:${index}`, nativeId: messageId };
-          if (kind === 'said')
-            events.push({
+          if (kind === 'said' && interruption.test(text.trim())) {
+            if (request) request.interrupted = true;
+          } else if (kind === 'said' || kind === 'summary') {
+            request = {
               ...event,
               kind: 'message',
               phase: 'unknown',
-              label: 'User message',
-              detail: claudeTypedText(text).slice(0, 400),
-            });
-          else if (kind) events.push(...harnessEvents(kind, row, text, event, true));
+              label: kind === 'said' ? 'User message' : compactedLabel,
+              detail: kind === 'said' ? claudeTypedText(text).slice(0, 400) : '',
+            };
+            events.push(request);
+            opener = request.id;
+          } else if (kind) {
+            const notices = harnessEvents(kind, row, text, event, true);
+            events.push(...notices);
+            opener = notices.at(-1)?.id ?? opener;
+          }
         }
         if (block.type === 'tool_use') {
           const name = string(block.name);
@@ -327,7 +469,34 @@ export function extractHistoryEvidence(
       });
     }
   }
+  const launches = provider === 'claude' ? claudeAgentLaunches(rows) : [];
+  const agents = launches.slice(0, usageLimits.agents).map(({ agentId, toolId, description }) => {
+    const found = agentRecords.find((item) => item.agentId === agentId);
+    const read = found?.read ?? null;
+    return {
+      agentId,
+      toolId,
+      name: found?.name || description || agentId,
+      firstAt: read?.firstAt ?? null,
+      lastAt: read?.lastAt ?? null,
+      usage: read?.usage ?? null,
+      calls: read?.usage ? read.calls : null,
+      // Calls it could not read make its sum a lower bound.
+      partial: (found?.partial ?? false) || (read?.usage ? read.unreadable > 0 : false),
+    } satisfies SubAgent;
+  });
+  const limited = calls.size > usageLimits.calls || launches.length > usageLimits.agents;
   return {
+    ...(provider === 'claude'
+      ? {
+          usage: {
+            // Past the limit, keep the latest, like events.
+            calls: [...calls.values()].slice(-usageLimits.calls),
+            agents,
+            limited,
+          },
+        }
+      : {}),
     documents: [...new Map(documents.map((document) => [document.path, document])).values()].slice(
       0,
       256,
@@ -336,6 +505,7 @@ export function extractHistoryEvidence(
     events: events.slice(-10000),
     notices: [
       ...(events.length > 10000 ? ['history-event-limit'] : []),
+      ...(limited ? ['history-usage-limit'] : []),
       ...(new Set(documents.map((document) => document.path)).size > 256
         ? ['history-document-limit']
         : []),

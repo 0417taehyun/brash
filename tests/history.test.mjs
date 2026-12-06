@@ -392,6 +392,10 @@ test('Claude rows the harness added stay out of the transcript and do not start 
   assert.deepEqual(
     events.map((event) => [event.kind, event.label, event.phase, event.detail, event.endedAt]),
     [
+      // A compacted summary opens its own range (압축 후 이어짐) without becoming a request.
+      ['message', 'Compacted summary', 'unknown', '', null],
+      ['message', 'Compacted summary', 'unknown', '', null],
+      ['message', 'Compacted summary', 'unknown', '', null],
       ['message', 'User message', 'unknown', '/dev-flow resume', null],
       ['message', 'User message', 'unknown', '! git status', null],
       [

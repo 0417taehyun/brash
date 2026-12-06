@@ -84,6 +84,10 @@ Relations: Workspace → App Session → Run → Event. A Run links to a Native 
 - Overview Strip / 개요 띠: a small map above the timeline showing 8 times the visible range; drag its box to move, its edges to resize, or empty space to zoom.
 - Zoom Path / 확대 경로: the zoom steps, such as "전체 › 17s › 5.3s". Click a step to go back; Esc goes up one. It changes only the time range.
 - Tick Unit / 눈금 단위: the time one tick covers; choosing one resizes the visible range. Not on the order axis.
+- Request List / 요청 목록: the left side of a history's Observability, one row per request (or 압축 후 이어짐, the span after a compacted summary) under a fixed 전체 row, sorted largest first by new tokens, total tokens, response time or tool calls. An interruption marks the row before it (중단); it is not a row.
+- New Tokens / 새 토큰: input + cache write + output tokens. Total Tokens / 총 토큰: new tokens + cache reads. A request's value is its main-conversation model calls plus the sub-agents linked to it; an unknown part makes it "N 이상 · 일부 알 수 없음", never zero. Codex records have no usage per request, so Codex tokens are unknown.
+- Model Call / 모델 호출: one assistant message of the main conversation with recorded usage, counted once per message id and bound to its request by record order. Sub-agents' own calls are not counted in it.
+- Time Outside Tools / 도구 밖 시간: a Response Span's length minus the union of the tool and skill runs inside it (parallel runs count once). Derived (계산), not model time alone.
 - Provenance / 관측 출처: whether a value was observed, derived or unknown. OBSERVED in a design preview is fixture data, not run evidence.
 
 ## Memory

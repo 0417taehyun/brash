@@ -10,6 +10,7 @@ await build({
     'src/adapters/history-evidence.ts',
     'src/adapters/history-extraction.ts',
     'src/adapters/cli-history.ts',
+    'src/adapters/claude-history-evidence.ts',
   ],
   outdir: folder,
   bundle: true,
@@ -23,6 +24,18 @@ const { extractHistoryEvidence, htmlReferences, mergeHistoryEvents } = await imp
   join(folder, 'history-extraction.mjs')
 );
 const { createHistoryReader } = await import(join(folder, 'cli-history.mjs'));
+const { readClaudeHistoryEvidence, readClaudeAgents } = await import(
+  join(folder, 'claude-history-evidence.mjs')
+);
+await build({
+  entryPoints: ['src/contracts/history-evidence.ts'],
+  outfile: join(folder, 'contract.mjs'),
+  bundle: true,
+  platform: 'node',
+  format: 'esm',
+});
+const { parseHistoryEvidence } = await import(join(folder, 'contract.mjs'));
+const { claudeAgentUsage } = await import(join(folder, 'history-extraction.mjs'));
 test.after(() => rm(folder, { recursive: true, force: true }));
 const id = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const message = (uuid, content, extra = {}) => ({
@@ -328,11 +341,17 @@ test('injected Claude rows do not become user requests, and out-of-range numeric
     user('skill', 'Base directory for this skill: /x', { isMeta: true }),
     user('summary', 'This session is being continued', { isCompactSummary: true }),
     user('sdk', 'Injected via SDK', { is_meta: true }),
+    user('stop', '[Request interrupted by user]'),
   ]);
   assert.deepEqual(
-    claude.events.filter((e) => e.kind === 'message').map((e) => e.detail),
-    ['Add a login page'],
+    claude.events.filter((e) => e.kind === 'message').map((e) => [e.label, e.detail]),
+    [
+      ['User message', 'Add a login page'],
+      ['Compacted summary', ''],
+    ],
+    'the summary starts its own range without becoming a request; an interruption marks the range before it',
   );
+  assert.equal(claude.events[1].interrupted, true);
   const codex = extractHistoryEvidence('codex', [
     { turnId: 't', startedAtMs: 9e15, item: { type: 'userMessage', id: 'u', content: [] } },
   ]);
@@ -341,4 +360,225 @@ test('injected Claude rows do not become user requests, and out-of-range numeric
     [['message', null, '']],
     'a request without text still opens a range',
   );
+});
+
+test('Claude usage: one model call per message id, bound to its request by record order; sub-agents only by the agentId their launch result recorded', async () => {
+  const config = join(folder, 'claude-config');
+  const project = join(folder, 'usage-project');
+  const directory = join(config, 'projects', project.replace(/[^a-zA-Z0-9]/g, '-'));
+  const sessionId = id(9);
+  const usage = (input, output, cacheRead, cacheWrite) => ({
+    input_tokens: input,
+    output_tokens: output,
+    cache_read_input_tokens: cacheRead,
+    cache_creation_input_tokens: cacheWrite,
+  });
+  const at = (second) => `2026-12-05T06:00:${String(second).padStart(2, '0')}Z`;
+  const said = (uuid, text, second) => ({
+    uuid,
+    type: 'user',
+    timestamp: at(second),
+    message: { role: 'user', content: text },
+  });
+  const reply = (uuid, messageId, content, used, second) => ({
+    uuid,
+    type: 'assistant',
+    timestamp: at(second),
+    message: { id: messageId, role: 'assistant', content, ...(used ? { usage: used } : {}) },
+  });
+  const launched = (uuid, toolId, agentId, second) => ({
+    uuid,
+    type: 'user',
+    timestamp: at(second),
+    message: {
+      role: 'user',
+      content: [{ type: 'tool_result', tool_use_id: toolId, content: 'ok' }],
+    },
+    toolUseResult: { status: 'async_launched', agentId, description: `Launched ${agentId}` },
+  });
+  const agent = (name) => ({ type: 'tool_use', id: name, name: 'Agent', input: {} });
+  const lines = (rows) => rows.map((row) => JSON.stringify(row)).join('\n') + '\n';
+  await mkdir(join(directory, sessionId, 'subagents'), { recursive: true });
+  await writeFile(
+    join(directory, `${sessionId}.jsonl`),
+    lines([
+      said('u1', 'First request', 0),
+      // Claude Code writes each block of one message as its own row with the same usage.
+      reply('a1', 'msg-1', [{ type: 'text', text: 'Looking' }], usage(10, 5, 100, 20), 1),
+      reply('a2', 'msg-1', [agent('call-found')], usage(10, 5, 100, 20), 2),
+      launched('r1', 'call-found', 'abc12345', 3),
+      reply('a3', 'msg-2', [agent('call-missing'), agent('call-bad')], usage(1, 2, 3, 4), 4),
+      launched('r2', 'call-missing', 'def67890', 5),
+      launched('r3', 'call-bad', '../escape', 6),
+      reply('a4', 'msg-x', [{ type: 'text', text: 'no usage recorded' }], null, 7),
+      said('u2', 'Second request', 20),
+      reply('a5', 'msg-3', [{ type: 'text', text: 'Done' }], usage(7, 0, 0, 0), 21),
+      // The same agent asked again later is still the first request's.
+      launched('r4', 'call-found', 'abc12345', 22),
+      // A usage that cannot be read is an unknown call; a Task call with no agentId is an unknown sub-agent.
+      reply(
+        'a6',
+        'msg-4',
+        [{ type: 'tool_use', id: 'call-cut', name: 'Task', input: { description: 'Cut short' } }],
+        { input_tokens: 'n/a', output_tokens: 1 },
+        23,
+      ),
+    ]),
+  );
+  await writeFile(
+    join(directory, sessionId, 'subagents', 'agent-abc12345.jsonl'),
+    lines([
+      { ...said('s1', 'Task', 10), isSidechain: true },
+      { ...reply('s2', 'sub-1', [], usage(1000, 100, 5000, 200), 11), isSidechain: true },
+      { ...reply('s3', 'sub-1', [], usage(1000, 100, 5000, 200), 12), isSidechain: true },
+      { ...reply('s4', 'sub-2', [], usage(1, 1, 1, 1), 40), isSidechain: true },
+    ]),
+  );
+  await writeFile(
+    join(directory, sessionId, 'subagents', 'agent-abc12345.meta.json'),
+    JSON.stringify({ agentType: 'Explore', description: 'Explore the code' }),
+  );
+  const previous = process.env.CLAUDE_CONFIG_DIR;
+  process.env.CLAUDE_CONFIG_DIR = config;
+  try {
+    const reader = createHistoryReader({
+      claudeEvidence: readClaudeHistoryEvidence,
+      claudeAgents: readClaudeAgents,
+      claudeList: async () => [{ ...info(9), cwd: project }],
+      claudeInfo: async () => ({ ...info(9), cwd: project }),
+      claudeMessages: async () => [],
+      codex: async () => ({ data: [] }),
+    });
+    await reader.list('claude', null);
+    const evidence = await createHistoryEvidenceService(reader).inspect('claude', sessionId);
+    const tokens = (input, output, cacheRead, cacheWrite) => ({
+      input,
+      output,
+      cacheRead,
+      cacheWrite,
+    });
+    assert.deepEqual(evidence.usage.calls, [
+      {
+        messageId: 'msg-1',
+        spanId: 'u1:0',
+        at: '2026-12-05T06:00:02.000Z',
+        usage: tokens(10, 5, 100, 20),
+      },
+      {
+        messageId: 'msg-2',
+        spanId: 'u1:0',
+        at: '2026-12-05T06:00:04.000Z',
+        usage: tokens(1, 2, 3, 4),
+      },
+      {
+        messageId: 'msg-3',
+        spanId: 'u2:0',
+        at: '2026-12-05T06:00:21.000Z',
+        usage: tokens(7, 0, 0, 0),
+      },
+      { messageId: 'msg-4', spanId: 'u2:0', at: '2026-12-05T06:00:23.000Z', usage: null },
+    ]);
+    assert.deepEqual(evidence.usage.agents, [
+      {
+        agentId: 'abc12345',
+        toolId: 'call-found',
+        name: 'Explore the code',
+        firstAt: '2026-12-05T06:00:10.000Z',
+        lastAt: '2026-12-05T06:00:40.000Z',
+        usage: tokens(1001, 101, 5001, 201),
+        calls: 2,
+        partial: false,
+      },
+      {
+        agentId: 'def67890',
+        toolId: 'call-missing',
+        name: 'Launched def67890',
+        firstAt: null,
+        lastAt: null,
+        usage: null,
+        calls: null,
+        partial: false,
+      },
+      {
+        agentId: '../escape',
+        toolId: 'call-bad',
+        name: 'Launched ../escape',
+        firstAt: null,
+        lastAt: null,
+        usage: null,
+        calls: null,
+        partial: false,
+      },
+      {
+        agentId: '',
+        toolId: 'call-cut',
+        name: 'Cut short',
+        firstAt: null,
+        lastAt: null,
+        usage: null,
+        calls: null,
+        partial: false,
+      },
+    ]);
+    assert.equal(evidence.usage.limited, false);
+    // A failure while reading sub-agent records leaves the main record's usage and blames no transcript.
+    const broken = createHistoryReader({
+      claudeEvidence: readClaudeHistoryEvidence,
+      claudeAgents: async () => {
+        throw new Error('sub-agent folder unreadable');
+      },
+      claudeList: async () => [{ ...info(9), cwd: project }],
+      claudeInfo: async () => ({ ...info(9), cwd: project }),
+      claudeMessages: async () => [],
+      codex: async () => ({ data: [] }),
+    });
+    await broken.list('claude', null);
+    const kept = await broken.evidence('claude', sessionId);
+    assert.deepEqual(kept.notices, []);
+    assert.equal(kept.usage.calls.length, 4);
+    assert.deepEqual(
+      kept.usage.agents.map((agent) => agent.usage),
+      [null, null, null, null],
+    );
+    const codex = extractHistoryEvidence('codex', []);
+    assert.equal(codex.usage, undefined, 'Codex records hold no usage per request');
+  } finally {
+    if (previous === undefined) delete process.env.CLAUDE_CONFIG_DIR;
+    else process.env.CLAUDE_CONFIG_DIR = previous;
+  }
+});
+
+test('evidence the reader builds always passes the contract: an over-long request id and a sub-agent sum past the safe range become unknown', () => {
+  const long = 'u'.repeat(450);
+  const huge = { input_tokens: Number.MAX_SAFE_INTEGER, output_tokens: 0 };
+  const row = (uuid, type, content, extra = {}) => ({ uuid, type, message: { content, ...extra } });
+  const page = extractHistoryEvidence(
+    'claude',
+    [
+      row(long, 'user', 'A request with a very long id'),
+      row('a', 'assistant', [{ type: 'tool_use', id: 'call-big', name: 'Agent', input: {} }], {
+        id: 'msg-a',
+        usage: { input_tokens: 1, output_tokens: 1 },
+      }),
+      {
+        ...row('r', 'user', [{ type: 'tool_result', tool_use_id: 'call-big', content: 'ok' }]),
+        toolUseResult: { agentId: 'big12345' },
+      },
+    ],
+    [
+      {
+        agentId: 'big12345',
+        name: 'Big',
+        read: claudeAgentUsage([
+          row('s1', 'assistant', [], { id: 'x', usage: huge }),
+          row('s2', 'assistant', [], { id: 'y', usage: huge }),
+        ]),
+        partial: false,
+      },
+    ],
+  );
+  const parsed = parseHistoryEvidence(JSON.parse(JSON.stringify({ ...page, complete: true })));
+  assert.equal(parsed.events[0].id, `${long}:0`, 'the request itself still shows');
+  assert.equal(parsed.usage.calls[0].spanId, null);
+  assert.equal(parsed.usage.agents[0].usage, null);
 });

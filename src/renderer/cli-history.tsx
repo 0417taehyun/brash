@@ -23,6 +23,8 @@ import type {
 } from '../contracts/history.js';
 import { LongMessage } from './long-message.js';
 import { markdownPlugins, userMarkdownPlugins } from './markdown-plugins.js';
+import { RequestSummaryLine, useRequestRows } from './request-breakdown.js';
+import { answeredRequest } from './request-model.js';
 
 const names: Record<HistoryProvider, string> = { claude: 'Claude Code', codex: 'Codex' };
 const providers: HistoryProvider[] = ['claude', 'codex'];
@@ -287,12 +289,15 @@ export function CliHistoryTranscript({
   onResume,
   isResuming = false,
   actions,
+  onOpenRequest,
 }: {
   session: HistorySession;
   bridge: DesktopBridge;
   onResume?: () => void;
   isResuming?: boolean;
   actions?: ReactNode;
+  /** Opens Observability with a request selected, from the summary line under its answer. */
+  onOpenRequest?: (id: string) => void;
 }) {
   const { locale } = useLocale();
   const [messages, setMessages] = useState<HistoryMessage[]>([]);
@@ -346,6 +351,13 @@ export function CliHistoryTranscript({
       }
     },
     [bridge, session.provider, session.id],
+  );
+  // Read again only when the record changed (a refresh found a newer update time).
+  const requests = useRequestRows(
+    onOpenRequest ? bridge : undefined,
+    { kind: 'history', provider: session.provider, id: session.id },
+    session.provider,
+    sourceSession?.updatedAt ?? '',
   );
   // Leaving the conversation makes a read still in flight ignore its result.
   const invalidate = useCallback(() => {
@@ -449,9 +461,26 @@ export function CliHistoryTranscript({
           )}
         </Text>
       )}
-      {messages.map((message) => (
-        <HistoryMessageView key={message.id} message={message} provider={session.provider} />
-      ))}
+      {messages.map((message, index) => {
+        const askedId = onOpenRequest ? answeredRequest(messages, index) : null;
+        const asked = askedId ? (requests?.message(askedId) ?? null) : null;
+        return (
+          <VStack gap={2} key={message.id}>
+            <HistoryMessageView message={message} provider={session.provider} />
+            {onOpenRequest && askedId && requests && (asked || requests.failure !== 'none') && (
+              <RequestSummaryLine
+                row={asked}
+                isRunning={false}
+                hasUsage={requests.hasUsage}
+                failure={requests.failure}
+                locale={locale}
+                t={t}
+                onOpen={() => onOpenRequest(asked?.id ?? 'latest')}
+              />
+            )}
+          </VStack>
+        );
+      })}
       {status === 'loading' && (
         <Text role="status">{t('대화 기록을 읽고 있습니다…', 'Loading transcript…')}</Text>
       )}
