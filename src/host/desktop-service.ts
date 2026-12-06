@@ -12,6 +12,7 @@ import { runProvider } from '../adapters/providers/index.js';
 import { claudePermissionDefault, closeClaude } from '../adapters/providers/claude.js';
 import { DesktopService as ApplicationDesktopService } from '../application/desktop-service.js';
 import type { ProviderRunner } from '../application/provider.js';
+import type { DesktopDependencies } from '../application/desktop-ports.js';
 import type { DesktopState } from '../contracts/desktop.js';
 
 export class DesktopService extends ApplicationDesktopService {
@@ -21,6 +22,7 @@ export class DesktopService extends ApplicationDesktopService {
     emit: (state: DesktopState) => void,
     runner: ProviderRunner = runProvider,
     memory?: MemoryContextReader,
+    discover: DesktopDependencies['discoverProviders'] = discoverProviders,
   ) {
     const store = new LocalStore(storagePath);
     const bindings = store
@@ -37,14 +39,14 @@ export class DesktopService extends ApplicationDesktopService {
       workspace: createDesktopWorkspace(storagePath),
       newId: randomUUID,
       permissionDefault: claudePermissionDefault,
-      discoverProviders,
+      discoverProviders: discover,
       openElsewhere,
       runner,
       ...(memory ? { memory } : {}),
     });
     this.evidence = createHistoryEvidenceService(history);
   }
-  // Claude processes kept for background tasks have no run to cancel; they end with the app.
+  // Claude processes kept for background tasks have no run to cancel; they end with the server.
   override async close() {
     try {
       await super.close();

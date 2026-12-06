@@ -81,3 +81,15 @@ test('a conversation is open elsewhere only when a live terminal process holds i
   assert.equal(claude({ pid: 10, sessionId: 'other', entrypoint: 'cli' }), false);
   assert.equal(claude(null), false);
 });
+
+test('an earlier server holds a conversation when a live SDK process other than its own has it', async (t) => {
+  const { isHeldBySdk } = await load(t, 'src/adapters/open-elsewhere.ts');
+  const id = '00000000-0000-4000-8000-000000000001';
+  const alive = (pid) => pid === 10 || pid === 12;
+  const held = (entry) =>
+    isHeldBySdk({ provider: 'claude', sessions: [entry] }, id, alive, new Set([12]));
+  assert.equal(held({ pid: 10, sessionId: id, entrypoint: 'sdk-ts' }), true);
+  assert.equal(held({ pid: 12, sessionId: id, entrypoint: 'sdk-ts' }), false, "this server's own");
+  assert.equal(held({ pid: 11, sessionId: id, entrypoint: 'sdk-ts' }), false, 'process ended');
+  assert.equal(held({ pid: 10, sessionId: id, entrypoint: 'cli' }), false, 'a terminal');
+});

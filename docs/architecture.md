@@ -6,8 +6,9 @@ Brash is an Electron app for macOS: a main process, a narrow preload bridge and 
 flowchart LR
   Renderer[renderer / UI] --> Contracts[contracts / IPC data]
   Preload[preload / narrow bridge] --> Contracts
-  Main[main / composition] --> Adapters[adapters / processes and storage]
-  Main --> Application[application / use cases and ports]
+  Main[main / windows and server link] --> Adapters[adapters / processes and storage]
+  Host[host / background server] --> Adapters
+  Host --> Application[application / use cases and ports]
   Adapters --> Application
   Application --> Domain[domain / task and review rules]
   Application --> Contracts
@@ -21,7 +22,8 @@ These arrows are source imports. Renderer, preload and main talk at runtime over
 | `contracts`   | Serializable requests/events shared across process boundaries | contracts                                      |
 | `application` | Use cases and side-effect port interfaces                     | application, domain, contracts                 |
 | `adapters`    | CLI protocols, process control, persistence implementations   | adapters, application, domain, contracts       |
-| `main`        | Electron lifecycle and dependency composition                 | main, adapters, application, domain, contracts |
+| `host`        | Background server: composes use cases, owns Provider runs     | host, adapters, application, domain, contracts |
+| `main`        | Electron lifecycle, windows, previews and the server link     | main, adapters, domain, contracts              |
 | `preload`     | Narrow context bridge only                                    | preload, contracts                             |
 | `renderer`    | Astryx UI, view state, explicit user actions                  | renderer, contracts                            |
 
@@ -57,6 +59,8 @@ First change the table and test one forbidden example (in `tests/architecture.te
 ## Desktop runtime
 
 The preload exports named session, attachment, message, approval, cancellation, review, history, memory and artifact operations. It exposes neither raw IPC nor arbitrary filesystem or command execution. Main validates every argument and the exact sender and frame URL. The renderer loads from `brash-app`; untrusted HTML loads from `brash-preview` in a sandboxed iframe without same-origin access, with its own restrictive CSP and denied network and navigation.
+
+A background server (`src/host/`, built to `dist/desktop/host.mjs`, plain Node with no Electron import) owns `DesktopService`, memory, the Provider processes and the live state; main keeps the window, both protocols and previews, file dialogs, IPC sender checks and the menu, and holds the latest pushed state for checks that need a conversation's folder at once. Main starts the server with its own executable in Node mode (`ELECTRON_RUN_AS_NODE`, cleared again for Provider processes), detached in its own process group, and joins it over a Unix socket in `<userData>/host/` (folder 0700, socket and token 0600; a socket path over macOS's 104 bytes is refused with its cause) with a random token the server writes at start. Messages are one JSON object per line: `hello` → `welcome` with the whole state, `call` → `reply`, and `state` pushed to every app on each change (`contracts/host.ts`). The server takes a fixed method list and checks every argument again with the same contract parsers; a server of another major protocol version takes only `status` and `shutdownAll`, and main replaces it through a native dialog (now, or once its work ends). A lock file holding the server's pid keeps one server per data folder; a dead pid's lock, or one written before the last boot, is removed with the socket. Quitting, closing the window or a crash only closes the connection, and main reconnects, starting a new server when none answers. The server ends after 10 minutes with no active run, no Claude process and no app, or on 모든 작업 멈추고 끄기 (cancel every run, wait up to 8 seconds, end Claude), which answers only after that. With no app attached, a new request shows a macOS notification (`osascript`, text passed as an argument) naming only the conversation and tool. Claude and Codex CLIs end when the server's pipes close (checked with no message sent, not mid-turn). Before continuing a Claude conversation the server refuses while a live SDK process it did not start holds it, such as an earlier server's.
 
 Artifact reads and attachment opens use Darwin `O_NOFOLLOW_ANY`, rejecting symlinks in every path component at open time. CI runs on Ubuntu and macOS but does not start the app, so it does not certify this guarantee.
 
@@ -121,11 +125,12 @@ Brash uses your existing CLI login and never asks for API keys. Reading history 
 | Original Claude Code and Codex history             | stays with each CLI; Brash only reads it                                                                                                                     |
 
 Everything is plain text on this machine. Provider output, paths and tool arguments may contain private data; there is no production logging.
+| Background server socket, token and lock | `host/` in `<userData>`; a new token at each server start, and the cause when it fails to start |
 
 ## Limitations
 
 - macOS only. The app does not start on other systems.
-- Closing the window quits the app and cancels running work; it waits up to 8 seconds for runs to stop.
+- Closing the window or quitting leaves runs going in the background server, and reopening joins them again; after a rebuild or update the server keeps its runs on the old code and hands over to the new build once nothing runs in it; 모든 작업 멈추고 끄기 cancels every run and waits up to 8 seconds. A run the server lost when it stopped (crash or restart) becomes failed with 백그라운드 서버가 멈춰 실행 결과를 알 수 없습니다.
 - One run at a time per conversation or native conversation; conversations in one project folder run side by side, and the composer says when another one is running there, since their edits to one file can overwrite each other. A terminal holding the same conversation is detected only through the CLIs' internal process lists (see CLI history); an unreadable list blocks nothing.
 - No terminal inside a conversation.
 - History shows at most the latest 10,000 events and 256 documents per conversation, and reads up to 100 pages. A live run keeps up to 1,000 observations and 500 UI events.

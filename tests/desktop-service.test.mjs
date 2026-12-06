@@ -7,7 +7,7 @@ import { build } from 'esbuild';
 await mkdir('dist', { recursive: true });
 const output = await mkdtemp(resolve('dist/service-test-'));
 await build({
-  entryPoints: ['src/main/desktop-service.ts'],
+  entryPoints: ['src/host/desktop-service.ts'],
   bundle: true,
   platform: 'node',
   format: 'esm',

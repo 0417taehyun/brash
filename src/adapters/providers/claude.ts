@@ -111,10 +111,17 @@ type Process = {
     effort: EffortLevel | undefined,
   ) => Promise<ProviderResult>;
   close: () => Promise<void>;
+  pid: () => number | undefined;
+  tasks: () => number;
 };
 // A Claude process outlives its turn while a background task it started runs, as the terminal
 // does: the task's notice starts Claude's next turn there, and the user's next message joins it.
 const processes = new Set<Process>();
+
+/** This server's Claude processes: each one's pid and the background tasks it last reported. */
+export function claudeProcesses(): { pid: number | undefined; tasks: number }[] {
+  return [...processes].map((item) => ({ pid: item.pid(), tasks: item.tasks() }));
+}
 
 /** Ends the Claude processes kept for background tasks; their tasks end with them, as when a terminal closes. */
 export async function closeClaude(): Promise<void> {
@@ -628,6 +635,8 @@ function open(
       controller.abort();
       await (reading ?? shutdown());
     },
+    pid: () => child?.pid,
+    tasks: () => tasks,
   };
   processes.add(entry);
   return entry;

@@ -26,7 +26,7 @@ export class LocalStore {
           ? {
               ...r,
               status: 'failed',
-              error: '앱이 종료되어 실행 상태를 확인할 수 없습니다.',
+              error: '백그라운드 서버가 멈춰 실행 결과를 알 수 없습니다.',
               endedAt: new Date().toISOString(),
               interaction: null,
             }

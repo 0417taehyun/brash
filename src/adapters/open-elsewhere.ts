@@ -26,7 +26,25 @@ export function isOpenElsewhere(
   );
 }
 
-function alive(pid: number): boolean {
+/** Whether a live Claude process started by an SDK, and not by this server, holds this conversation. */
+export function isHeldBySdk(
+  registry: OpenRegistry,
+  id: string,
+  alive: (pid: number) => boolean,
+  own: ReadonlySet<number>,
+): boolean {
+  return registry.sessions.some(
+    (entry) =>
+      isRecord(entry) &&
+      entry.sessionId === id &&
+      entry.entrypoint !== 'cli' &&
+      typeof entry.pid === 'number' &&
+      livePid(entry.pid, alive) &&
+      !own.has(entry.pid),
+  );
+}
+
+export function alive(pid: number): boolean {
   try {
     process.kill(pid, 0);
     return true;
@@ -41,16 +59,24 @@ async function json(path: string): Promise<unknown> {
 
 // shortcut: the list is Claude Code's internal files, not an API; replace it when Claude Code offers
 // one. A list that cannot be read counts as "not open", so it never blocks sending.
-export async function openElsewhere(provider: HistoryProvider, id: string): Promise<boolean> {
-  if (provider !== 'claude') return false;
+async function registry(): Promise<OpenRegistry> {
   try {
     const directory = join(process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'), 'sessions');
     const names = (await readdir(directory)).filter((name) => /^\d+\.json$/.test(name));
     const sessions = await Promise.all(
       names.map((name) => json(join(directory, name)).catch(() => null)),
     );
-    return isOpenElsewhere({ provider, sessions }, id, alive);
+    return { provider: 'claude', sessions };
   } catch {
-    return false;
+    return { provider: 'claude', sessions: [] };
   }
+}
+
+export async function openElsewhere(provider: HistoryProvider, id: string): Promise<boolean> {
+  return provider === 'claude' && isOpenElsewhere(await registry(), id, alive);
+}
+
+/** An earlier background server's Claude may still hold the conversation after that server ended. */
+export async function heldByEarlierServer(id: string, own: ReadonlySet<number>): Promise<boolean> {
+  return isHeldBySdk(await registry(), id, alive, own);
 }

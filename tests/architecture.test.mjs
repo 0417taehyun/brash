@@ -108,6 +108,35 @@ const cases = [
     },
     expected: ['generated-themes-have-no-node-or-electron'],
   },
+  {
+    name: 'rejects the background server importing Electron',
+    files: { 'src/host/server.ts': 'export { app } from "electron";' },
+    expected: ['host-has-no-electron'],
+  },
+  {
+    name: 'rejects main starting a Provider itself',
+    files: {
+      'src/main/desktop.ts': 'export { run } from "../adapters/providers/claude.js";',
+      'src/adapters/providers/claude.ts': 'export const run = 1;',
+    },
+    expected: ['main-has-no-providers-or-host'],
+  },
+  {
+    name: 'rejects main importing the background server',
+    files: {
+      'src/main/desktop.ts': 'export { start } from "../host/server.js";',
+      'src/host/server.ts': 'export const start = 1;',
+    },
+    expected: ['main-has-no-providers-or-host', 'main-dependencies'],
+  },
+  {
+    name: 'rejects renderer importing the background server',
+    files: {
+      'src/renderer/view.ts': 'export { start } from "../host/server.js";',
+      'src/host/server.ts': 'export const start = 1;',
+    },
+    expected: ['renderer-dependencies'],
+  },
 ];
 
 for (const example of cases) {

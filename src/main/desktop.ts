@@ -1,17 +1,27 @@
 import { parseHandoffSource, parseHandoffBrief } from '../contracts/handoff.js';
 import { ArtifactPreviews } from '../adapters/artifact-preview.js';
-import { MemoryService } from '../application/memory-service.js';
-import { MemoryStore } from '../adapters/memory-store.js';
+import { buildOf, connectHost, hostPaths, liveLockPid } from '../adapters/host-client.js';
+import type { HostConnection } from '../adapters/host-client.js';
 import { parseMemorySave } from '../contracts/memory.js';
 import { parseHistoryCursor, parseHistoryTimelineCursor } from '../contracts/history.js';
-import { app, BrowserWindow, dialog, ipcMain, protocol, session } from 'electron';
+import { hostProtocol, parseStatus, sameMajor } from '../contracts/host.js';
+import type { HostMethod } from '../contracts/host.js';
+import { app, BrowserWindow, dialog, ipcMain, Menu, protocol, session } from 'electron';
 import type { IpcMainInvokeEvent } from 'electron';
+import { spawn } from 'node:child_process';
+import { readFileSync, rmSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { dirname, join, extname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { randomUUID } from 'node:crypto';
-import { DesktopService } from './desktop-service.js';
-import { parseAnswer, parseSend, requireProvider, requireString } from '../contracts/desktop.js';
+import {
+  isRecord,
+  parseAnswer,
+  parseArtifactContent,
+  parseSend,
+  requireProvider,
+  requireString,
+} from '../contracts/desktop.js';
+import type { DesktopState } from '../contracts/desktop.js';
 import { contained } from '../adapters/workspace.js';
 protocol.registerSchemesAsPrivileged([
   { scheme: 'brash-app', privileges: { standard: true, secure: true, supportFetchAPI: true } },
@@ -25,10 +35,11 @@ if (process.env.BRASH_DATA_DIR) app.setPath('userData', resolve(process.env.BRAS
 const root = dirname(fileURLToPath(import.meta.url));
 const mainUrl = 'brash-app://desktop/index.html';
 let window: BrowserWindow | null = null;
-let service: DesktopService | null = null;
-let closing = false;
+// The background server holds runs and state; this app joins it and may leave at any time.
+let host: HostConnection | null = null;
+let state: DesktopState | null = null;
+let quitting = false;
 const previews = new ArtifactPreviews();
-let memory: MemoryService;
 const types: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
@@ -41,7 +52,7 @@ const appCsp =
   "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'none'; frame-src brash-preview:; object-src 'none'; base-uri 'none'; form-action 'none'";
 const previewCsp =
   "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'none'; frame-src 'self'; sandbox allow-scripts; object-src 'none'; base-uri 'none'; form-action 'none'";
-function verified(event: IpcMainInvokeEvent) {
+function checkSender(event: IpcMainInvokeEvent) {
   if (
     !window ||
     event.sender !== window.webContents ||
@@ -49,12 +60,18 @@ function verified(event: IpcMainInvokeEvent) {
     event.senderFrame.url !== mainUrl
   )
     throw new Error('Unauthorized IPC sender');
-  if (!service) throw new Error('App not ready');
-  return service;
 }
-function selectedSession(api: DesktopService, value: unknown) {
+function verified(event: IpcMainInvokeEvent) {
+  checkSender(event);
+  if (!host) throw new Error('백그라운드 서버에 연결하는 중입니다. 잠시 후 다시 시도하세요.');
+  return host;
+}
+const call = (event: IpcMainInvokeEvent, method: HostMethod, ...args: unknown[]) =>
+  verified(event).call(method, ...args);
+// The latest state the server pushed, for checks that need a conversation's folder at once.
+function selectedSession(value: unknown) {
   const id = requireString(value, 'sessionId', 100);
-  const selected = api.snapshot().sessions.find((item) => item.id === id);
+  const selected = state?.sessions.find((item) => item.id === id);
   if (!selected) throw new Error('Unknown session');
   return selected;
 }
@@ -65,60 +82,63 @@ function english(value: unknown): boolean {
 }
 function registerIpc() {
   ipcMain.handle('brash:prepareHandoff', (event, source: unknown, target: unknown) =>
-    verified(event).prepareHandoff(parseHandoffSource(source), requireProvider(target)),
+    call(event, 'prepareHandoff', parseHandoffSource(source), requireProvider(target)),
   );
   ipcMain.handle('brash:confirmHandoff', (event, id: unknown, brief: unknown) =>
-    verified(event).confirmHandoff(requireString(id, 'handoffId', 100), parseHandoffBrief(brief)),
+    call(event, 'confirmHandoff', requireString(id, 'handoffId', 100), parseHandoffBrief(brief)),
   );
   ipcMain.handle('brash:historyInspect', (event, provider: unknown, id: unknown) =>
-    verified(event).evidence.inspect(
+    call(
+      event,
+      'historyInspect',
       requireProvider(provider),
       requireString(id, 'history session', 120),
     ),
   );
-  ipcMain.handle('brash:appInspect', (event, id: unknown) => {
-    const api = verified(event);
-    return api.evidence.inspectApp(selectedSession(api, id));
-  });
-  ipcMain.handle('brash:historyDocument', (event, id: unknown) => {
-    const document = verified(event).evidence.document(requireString(id, 'documentId', 200));
-    return previews.open(document.path, undefined, document.root);
-  });
-  ipcMain.handle('brash:memoryList', (event, id: unknown) => {
-    const api = verified(event);
-    return memory.list(id === null ? null : selectedSession(api, id).workspacePath);
-  });
-  ipcMain.handle('brash:memorySave', (event, value: unknown) => {
-    const api = verified(event);
-    const input = parseMemorySave(value);
-    const selected = input.sessionId === null ? null : selectedSession(api, input.sessionId);
-    return memory.save(
-      input,
-      selected?.workspacePath ?? null,
-      selected?.runs.map((run) => run.id) ?? [],
+  ipcMain.handle('brash:appInspect', (event, id: unknown) =>
+    call(event, 'appInspect', requireString(id, 'sessionId', 100)),
+  );
+  ipcMain.handle('brash:historyDocument', async (event, id: unknown) => {
+    const document: unknown = await call(
+      event,
+      'historyDocument',
+      requireString(id, 'documentId', 200),
+    );
+    if (!isRecord(document)) throw new Error('Invalid document location');
+    return previews.open(
+      requireString(document.path, 'document path', 4096),
+      undefined,
+      requireString(document.root, 'document root', 4096),
     );
   });
-  ipcMain.handle('brash:memoryDelete', (event, id: unknown, sessionId: unknown) => {
-    const api = verified(event);
-    memory.delete(
+  ipcMain.handle('brash:memoryList', (event, id: unknown) =>
+    call(event, 'memoryList', id === null ? null : requireString(id, 'sessionId', 100)),
+  );
+  ipcMain.handle('brash:memorySave', (event, value: unknown) =>
+    call(event, 'memorySave', parseMemorySave(value)),
+  );
+  ipcMain.handle('brash:memoryDelete', async (event, id: unknown, sessionId: unknown) => {
+    await call(
+      event,
+      'memoryDelete',
       requireString(id, 'memoryId', 120),
-      sessionId === null ? null : selectedSession(api, sessionId).workspacePath,
+      sessionId === null ? null : requireString(sessionId, 'sessionId', 100),
     );
   });
   ipcMain.handle('brash:refreshArtifacts', (event, id: unknown) =>
-    verified(event).refreshArtifacts(requireString(id, 'sessionId', 100)),
+    call(event, 'refreshArtifacts', requireString(id, 'sessionId', 100)),
   );
   ipcMain.handle('brash:previewIssues', (event, address: unknown) => {
-    verified(event);
+    checkSender(event);
     return previews.issues(requireString(address, 'preview address', 2000));
   });
   ipcMain.handle('brash:refreshHtml', (event, address: unknown) => {
-    verified(event);
+    checkSender(event);
     return previews.reload(requireString(address, 'preview address', 2000));
   });
   ipcMain.handle('brash:openHtml', async (event, id: unknown, locale: unknown) => {
-    const api = verified(event);
-    if (id !== null) selectedSession(api, id);
+    checkSender(event);
+    if (id !== null) selectedSession(id);
     const selected = await dialog.showOpenDialog({
       title: english(locale) ? 'Open interactive HTML' : '인터랙티브 HTML 열기',
       properties: ['openFile'],
@@ -128,24 +148,30 @@ function registerIpc() {
     return selected.canceled || !path ? null : previews.open(path);
   });
   ipcMain.handle('brash:composerOptions', (event, provider: unknown, sessionId: unknown) =>
-    verified(event).composerOptions(
+    call(
+      event,
+      'composerOptions',
       requireProvider(provider),
       sessionId === null ? null : requireString(sessionId, 'sessionId', 100),
     ),
   );
 
   ipcMain.handle('brash:resumeHistory', (event, provider: unknown, id: unknown) =>
-    verified(event).resumeHistory(
+    call(
+      event,
+      'resumeHistory',
       requireProvider(provider),
       requireString(id, 'history session', 120),
     ),
   );
-  ipcMain.handle('brash:snapshot', (event) => verified(event).snapshot());
+  ipcMain.handle('brash:snapshot', (event) => call(event, 'snapshot'));
   ipcMain.handle('brash:historyList', (event, provider: unknown, cursor: unknown) =>
-    verified(event).historyList(requireProvider(provider), parseHistoryCursor(cursor)),
+    call(event, 'historyList', requireProvider(provider), parseHistoryCursor(cursor)),
   );
   ipcMain.handle('brash:historyRead', (event, provider: unknown, id: unknown, cursor: unknown) =>
-    verified(event).historyRead(
+    call(
+      event,
+      'historyRead',
       requireProvider(provider),
       requireString(id, 'history session', 120),
       parseHistoryCursor(cursor),
@@ -159,20 +185,21 @@ function registerIpc() {
       properties: ['openDirectory'],
     });
     const path = selected.filePaths[0];
-    return selected.canceled || !path ? null : api.create(provider, path);
+    return selected.canceled || !path ? null : api.call('openProject', provider, path);
   });
   ipcMain.handle('brash:newConversation', (event, provider: unknown, source: unknown) =>
-    verified(event).newConversation(requireProvider(provider), parseHandoffSource(source)),
+    call(event, 'newConversation', requireProvider(provider), parseHandoffSource(source)),
   );
-  ipcMain.handle('brash:sessionTimeline', (event, id: unknown, cursor: unknown) => {
-    const api = verified(event);
-    return api.timeline(selectedSession(api, id).id, parseHistoryTimelineCursor(cursor));
-  });
+  ipcMain.handle('brash:sessionTimeline', (event, id: unknown, cursor: unknown) =>
+    call(
+      event,
+      'sessionTimeline',
+      requireString(id, 'sessionId', 100),
+      parseHistoryTimelineCursor(cursor),
+    ),
+  );
   ipcMain.handle('brash:send', async (event, value: unknown) => {
-    const api = verified(event);
-    const input = parseSend(value);
-    await api.assertNotOpenElsewhere(input.sessionId);
-    api.send(input);
+    await call(event, 'send', parseSend(value));
   });
   ipcMain.handle('brash:attach', async (event, value: unknown, locale: unknown) => {
     const api = verified(event);
@@ -183,26 +210,184 @@ function registerIpc() {
         : '첨부 파일 (이미지 20 MB, 그 외 50 MB 이하)',
       properties: ['openFile', 'multiSelections'],
     });
-    return selected.canceled ? [] : api.attach(id, selected.filePaths);
+    return selected.canceled ? [] : api.call('attach', id, selected.filePaths);
   });
-  ipcMain.handle('brash:cancel', (event, value: unknown) =>
-    verified(event).cancel(requireString(value, 'runId', 100)),
-  );
-  ipcMain.handle('brash:respond', (event, id: unknown, value: unknown) =>
-    verified(event).respond(requireString(id, 'runId', 100), parseAnswer(value)),
-  );
-  ipcMain.handle('brash:review', (event, value: unknown) =>
-    verified(event).review(requireString(value, 'sessionId', 100)),
-  );
+  ipcMain.handle('brash:cancel', async (event, value: unknown) => {
+    await call(event, 'cancel', requireString(value, 'runId', 100));
+  });
+  ipcMain.handle('brash:respond', async (event, id: unknown, value: unknown) => {
+    await call(event, 'respond', requireString(id, 'runId', 100), parseAnswer(value));
+  });
+  ipcMain.handle('brash:review', async (event, value: unknown) => {
+    await call(event, 'review', requireString(value, 'sessionId', 100));
+  });
   ipcMain.handle('brash:artifact', async (event, id: unknown, path: unknown) => {
     const api = verified(event);
-    const selected = selectedSession(api, id);
+    const selected = selectedSession(id);
     const name = requireString(path, 'artifact path', 1000);
-    const content = await api.artifact(selected.id, name);
+    const content = parseArtifactContent(await api.call('artifact', selected.id, name));
     return content.kind === 'html'
       ? previews.open(resolve(selected.workspacePath, name), content, selected.workspacePath)
       : content;
   });
+}
+const delay = (ms: number) => new Promise((done) => setTimeout(done, ms));
+const reason = (error: unknown) => (error instanceof Error ? error.message : String(error));
+function deliver(next: DesktopState) {
+  state = next;
+  if (window && !window.isDestroyed()) window.webContents.send('brash:state', next);
+}
+/** Joins the running server, starting one in Node mode of this same executable when none answers. */
+async function reach(dataDir: string): Promise<HostConnection> {
+  const paths = hostPaths(dataDir);
+  const deadline = Date.now() + 15000;
+  let started = false;
+  let cause: string | null = null;
+  for (;;) {
+    try {
+      return await connectHost(dataDir, { onState: deliver });
+    } catch (error) {
+      // A server that failed to start leaves its cause; stop waiting as soon as it is there.
+      try {
+        if (started) cause ??= readFileSync(paths.error, 'utf8');
+      } catch {
+        // No cause yet: the server may still be starting.
+      }
+      if (cause !== null || Date.now() > deadline)
+        throw new Error(
+          `백그라운드 서버를 시작하지 못했습니다.\n원인: ${cause ?? `15초 안에 응답이 없습니다 (${reason(error)})`}`,
+          { cause: error },
+        );
+      // No live server holds the lock: its socket is left over, and the new server removes it.
+      if (!started && liveLockPid(paths.lock) === null) {
+        rmSync(paths.error, { force: true });
+        // Detached in its own group and released, so quitting or crashing this app leaves it running.
+        spawn(process.execPath, [join(root, 'host.mjs'), dataDir], {
+          detached: true,
+          stdio: 'ignore',
+          env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
+        })
+          .on('error', (failure) => {
+            cause = failure.message;
+          })
+          .unref();
+        started = true;
+      }
+      await delay(200);
+    }
+  }
+}
+/** An older or newer server ends before this app starts its own; its busy work decides when. */
+async function replace(link: HostConnection) {
+  let busy = link.busy;
+  if (busy.runs + busy.tasks) {
+    const { response } = await dialog.showMessageBox({
+      type: 'warning',
+      message: `이전 버전 서버에서 작업 ${busy.runs + busy.tasks}개가 돌고 있습니다.`,
+      detail: '끝날 때까지 이 작업은 보거나 승인할 수 없습니다.',
+      buttons: ['끝나면 바꾸기', '지금 멈추고 바꾸기'],
+      defaultId: 0,
+      cancelId: 0,
+    });
+    try {
+      while (response === 0 && busy.runs + busy.tasks) {
+        await delay(10000);
+        busy = parseStatus(await link.call('status')).busy;
+      }
+    } catch {
+      return; // The old server ended by itself; the next attempt starts a new one.
+    }
+  }
+  try {
+    await link.call('shutdownAll');
+  } catch (error) {
+    await dialog.showMessageBox({
+      type: 'error',
+      message: '이전 버전 서버의 작업 멈춤을 확인하지 못했습니다.',
+      detail: reason(error),
+    });
+  }
+  await link.closed;
+}
+/** Connects until it works or the user quits; false when the user quit. */
+async function attach(): Promise<boolean> {
+  for (;;) {
+    try {
+      const build = buildOf(join(root, 'host.mjs'));
+      const link = await reach(app.getPath('userData'));
+      if (!sameMajor(link.protocol, hostProtocol)) {
+        await replace(link);
+        continue;
+      }
+      host = link;
+      if (link.state) deliver(link.state);
+      void link.closed.then(() => {
+        if (host === link) host = null;
+        if (!quitting) void attach();
+      });
+      // A rebuilt or updated app: the server keeps its runs on the old code, then hands over and this app joins the new one.
+      if (link.build !== build) void link.call('retire').catch(() => {});
+      return true;
+    } catch (error) {
+      if (quitting) return false;
+      const { response } = await dialog.showMessageBox({
+        type: 'error',
+        message: '백그라운드 서버에 연결하지 못했습니다.',
+        detail: reason(error),
+        buttons: ['다시 시도', '끄기'],
+        defaultId: 0,
+        cancelId: 1,
+      });
+      if (response === 1) {
+        app.quit();
+        return false;
+      }
+    }
+  }
+}
+async function stopAllAndQuit() {
+  const link = host;
+  if (!link) {
+    dialog.showErrorBox('모든 작업 멈추고 끄기', '백그라운드 서버에 연결되어 있지 않습니다.');
+    return;
+  }
+  quitting = true;
+  try {
+    await link.call('shutdownAll');
+  } catch (error) {
+    await dialog.showMessageBox({
+      type: 'error',
+      message: '모든 작업의 멈춤을 확인하지 못했습니다.',
+      detail: reason(error),
+    });
+  }
+  app.quit();
+}
+function setMenu() {
+  // Roles keep the standard Edit and Window commands (copy, paste, minimise) working.
+  Menu.setApplicationMenu(
+    Menu.buildFromTemplate([
+      {
+        label: app.name,
+        submenu: [
+          { role: 'about' },
+          { type: 'separator' },
+          { role: 'services' },
+          { type: 'separator' },
+          { role: 'hide' },
+          { role: 'hideOthers' },
+          { role: 'unhide' },
+          { type: 'separator' },
+          { label: '모든 작업 멈추고 끄기', click: () => void stopAllAndQuit() },
+          { role: 'quit' },
+        ],
+      },
+      { role: 'fileMenu' },
+      { role: 'editMenu' },
+      { role: 'viewMenu' },
+      { role: 'windowMenu' },
+    ]),
+  );
 }
 async function createWindow() {
   window = new BrowserWindow({
@@ -281,35 +466,15 @@ async function boot() {
       );
     }
   });
-  const storage = join(app.getPath('userData'), 'local');
-  memory = new MemoryService({
-    store: new MemoryStore(storage),
-    newId: randomUUID,
-    now: () => new Date().toISOString(),
-  });
-  service = new DesktopService(
-    storage,
-    (state) => {
-      if (window && !window.isDestroyed()) window.webContents.send('brash:state', state);
-    },
-    undefined,
-    memory,
-  );
-  await service.initialize();
+  setMenu();
   registerIpc();
+  if (!(await attach())) return;
   await createWindow();
 }
-app.on('before-quit', (event) => {
-  if (closing) return;
-  event.preventDefault();
-  closing = true;
-  void (service?.close() ?? Promise.resolve()).then(
-    () => app.quit(),
-    (error: unknown) => {
-      dialog.showErrorBox('Brash 종료 오류', String(error));
-      app.exit(1);
-    },
-  );
+// Quitting, closing the window or a crash only ends this app's connection; runs keep going.
+app.on('before-quit', () => {
+  quitting = true;
+  host?.close();
 });
 app.on('window-all-closed', () => app.quit());
 process.on('SIGINT', () => app.quit());

@@ -9,7 +9,7 @@ await mkdir('dist', { recursive: true });
 const output = await mkdtemp(resolve('dist/a2ui-service-test-'));
 await build({
   entryPoints: {
-    service: 'src/main/desktop-service.ts',
+    service: 'src/host/desktop-service.ts',
     contract: 'src/contracts/desktop.ts',
   },
   bundle: true,
